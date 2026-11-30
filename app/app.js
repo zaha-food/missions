@@ -503,7 +503,8 @@ function renderSolo(now, worstId, lateAgo) {
     INLINE_EL = $('ipanel');
   }
 
-  const mine = STATE.occ.filter(o => o.station_id === st.id && o.checks.kind !== 'incident');
+  // "expired" = not needed (e.g. due before launch) — off the timeline
+  const mine = STATE.occ.filter(o => o.station_id === st.id && o.checks.kind !== 'incident' && o.status !== 'expired');
   const open = mine.filter(o => o.status === 'pending');
   const part = mine.filter(o => partDone(o));
   const shut = mine.filter(o => o.status !== 'pending' && !partDone(o));
@@ -1390,15 +1391,30 @@ function keypad(unitId) {
 
 /* ----------------------------------------------------------- PIN + send */
 
-/* Four digits while testing. Change PIN_LENGTH back to 6 — and add a
-   lockout — before this carries real records. */
+/* Four digits (the user's decision, 2026-11-30). Guessing is limited two
+   ways: the server only checks PINs from a paired iPad (file 76), and this
+   iPad locks the keypad for 10 minutes after 5 wrong PINs in a row. */
 const PIN_LENGTH = 4;
+const PIN_TRIES = 5, PIN_LOCK_MIN = 10, PIN_KEY = 'missions_pin_fails';
+const pinState = () => { try { return JSON.parse(localStorage.getItem(PIN_KEY)) || { n: 0, until: 0 }; }
+                         catch { return { n: 0, until: 0 }; } };
+const pinSave = v => { try { localStorage.setItem(PIN_KEY, JSON.stringify(v)); } catch {} };
 
 function askPin(onDone, who) {
   let buf = '';
   const ov = document.createElement('div');
   ov.className = 'ov';
   const draw = (err) => {
+    const lock = pinState();
+    if (lock.until > Date.now()) {
+      ov.innerHTML = `<div class="pad pin"><div class="padh">
+          <div class="padname">Too many wrong PINs</div>
+          <div class="verdict fail">The keypad is locked until ${hhmm(new Date(lock.until).toISOString())}.
+            Ask a manager or lead guide if you've forgotten your PIN.</div></div>
+          <button class="padna" data-k="cancel">Close</button></div>`;
+      ov.querySelector('[data-k="cancel"]').onclick = () => ov.remove();
+      return;
+    }
     ov.innerHTML = `<div class="pad pin">
       <div class="padh">
         <div class="padlim">${who ? esc(who) : 'Who is signing this off?'}</div>
@@ -1422,6 +1438,13 @@ function askPin(onDone, who) {
       if (buf.length === PIN_LENGTH) {
         ov.querySelector('.padh').innerHTML = '<div class="padname">Checking…</div>';
         const res = onDone ? await onDone(buf) : await submit(buf);
+        const wrong = res && res.error && /PIN not recognised/i.test(res.error);
+        const ps = pinState();
+        if (wrong) {
+          ps.n += 1;
+          if (ps.n >= PIN_TRIES) { ps.n = 0; ps.until = Date.now() + PIN_LOCK_MIN * 60000; }
+          pinSave(ps);
+        } else if (!(res && res.error) && ps.n) pinSave({ n: 0, until: 0 });
         if (res && res.error) { buf = ''; draw(res.error); }
         else ov.remove();
       }
