@@ -1401,24 +1401,28 @@ const pinState = () => { try { return JSON.parse(localStorage.getItem(PIN_KEY)) 
 const pinSave = v => { try { localStorage.setItem(PIN_KEY, JSON.stringify(v)); } catch {} };
 
 function askPin(onDone, who) {
-  let buf = '';
+  let buf = '', unlocking = false;   // unlocking = a manager / lead guide is clearing the lock
   const ov = document.createElement('div');
   ov.className = 'ov';
   const draw = (err) => {
     const lock = pinState();
-    if (lock.until > Date.now()) {
+    if (lock.until > Date.now() && !unlocking) {
+      const tries = lock.ov || 0;    // override attempts used this lock — at most 3
       ov.innerHTML = `<div class="pad pin"><div class="padh">
           <div class="padname">Too many wrong PINs</div>
-          <div class="verdict fail">The keypad is locked until ${hhmm(new Date(lock.until).toISOString())}.
-            Ask a manager or lead guide if you've forgotten your PIN.</div></div>
+          <div class="verdict fail">The keypad is locked until ${hhmm(new Date(lock.until).toISOString())}.</div>
+          ${err ? `<div class="verdict fail">${esc(err)}</div>` : ''}</div>
+          ${tries < 3 ? `<button class="padunlock" data-k="unlock">Manager or lead guide — unlock now</button>` : ''}
           <button class="padna" data-k="cancel">Close</button></div>`;
       ov.querySelector('[data-k="cancel"]').onclick = () => ov.remove();
+      const ub = ov.querySelector('[data-k="unlock"]');
+      if (ub) ub.onclick = () => { unlocking = true; buf = ''; draw(); };
       return;
     }
     ov.innerHTML = `<div class="pad pin">
       <div class="padh">
-        <div class="padlim">${who ? esc(who) : 'Who is signing this off?'}</div>
-        <div class="padname">Enter your ${PIN_LENGTH}-digit PIN</div>
+        <div class="padlim">${unlocking ? 'Unlock the keypad' : who ? esc(who) : 'Who is signing this off?'}</div>
+        <div class="padname">${unlocking ? 'Manager or lead guide PIN' : `Enter your ${PIN_LENGTH}-digit PIN`}</div>
         <div class="dots">${Array.from({length: PIN_LENGTH}, (_, i) => i).map(i =>
           `<span class="dot2 ${i < buf.length ? 'on' : ''}"></span>`).join('')}</div>
         ${err ? `<div class="verdict fail">${esc(err)}</div>` : ''}
@@ -1431,23 +1435,39 @@ function askPin(onDone, who) {
       </div></div>`;
     ov.querySelectorAll('[data-k]').forEach(b => b.onclick = async () => {
       const k = b.dataset.k;
-      if (k === 'cancel') return ov.remove();
+      if (k === 'cancel') { if (unlocking) { unlocking = false; buf = ''; return draw(); } return ov.remove(); }
       if (k === 'del') { buf = buf.slice(0, -1); return draw(); }
       if (buf.length >= PIN_LENGTH) return;
       buf += k; draw();
-      if (buf.length === PIN_LENGTH) {
-        ov.querySelector('.padh').innerHTML = '<div class="padname">Checking…</div>';
-        const res = onDone ? await onDone(buf) : await submit(buf);
-        const wrong = res && res.error && /PIN not recognised/i.test(res.error);
-        const ps = pinState();
-        if (wrong) {
-          ps.n += 1;
-          if (ps.n >= PIN_TRIES) { ps.n = 0; ps.until = Date.now() + PIN_LOCK_MIN * 60000; }
-          pinSave(ps);
-        } else if (!(res && res.error) && ps.n) pinSave({ n: 0, until: 0 });
-        if (res && res.error) { buf = ''; draw(res.error); }
-        else ov.remove();
+      if (buf.length !== PIN_LENGTH) return;
+      ov.querySelector('.padh').innerHTML = '<div class="padname">Checking…</div>';
+
+      if (unlocking) {
+        let msg = null;
+        try {
+          const { data, error } = await db.rpc('unlock_keypad', { p_pin: buf });
+          if (error) msg = error.message;
+          else if (!data || !data.ok) msg = (data && data.error) || 'Could not unlock';
+        } catch (e) { msg = 'No connection — try again in a moment'; }
+        unlocking = false; buf = '';
+        if (msg) {                       // wrong or not allowed: the lock stays, one try used
+          const ps = pinState(); ps.ov = (ps.ov || 0) + 1; pinSave(ps);
+          return draw(msg);
+        }
+        pinSave({ n: 0, until: 0 });     // unlocked — back to whoever was signing
+        return draw();
       }
+
+      const res = onDone ? await onDone(buf) : await submit(buf);
+      const wrong = res && res.error && /PIN not recognised/i.test(res.error);
+      const ps = pinState();
+      if (wrong) {
+        ps.n += 1;
+        if (ps.n >= PIN_TRIES) { ps.n = 0; ps.ov = 0; ps.until = Date.now() + PIN_LOCK_MIN * 60000; }
+        pinSave(ps);
+      } else if (!(res && res.error) && ps.n) pinSave({ n: 0, until: 0 });
+      if (res && res.error) { buf = ''; draw(res.error); }
+      else ov.remove();
     });
   };
   draw();

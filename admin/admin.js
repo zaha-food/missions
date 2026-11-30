@@ -1230,6 +1230,7 @@ const VERBS = {
   recheck_passed:       ['Re-check: back in range', ''],
   recheck_failed:       ['Re-check: still out', 'bad'],
   corrective_closed:    ['Closed by a manager', ''],
+  keypad_unlocked:      ['Unlocked the iPad keypad', 'note'],
   pin_issued:           ['PIN issued',          'note'],
   pin_revoked:          ['Marked as left',      'note'],
   staff_rejoined:       ['Rejoined',            'note'],
