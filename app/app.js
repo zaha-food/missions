@@ -1395,14 +1395,14 @@ function keypad(unitId) {
    lockout — before this carries real records. */
 const PIN_LENGTH = 4;
 
-function askPin(onDone) {
+function askPin(onDone, who) {
   let buf = '';
   const ov = document.createElement('div');
   ov.className = 'ov';
   const draw = (err) => {
     ov.innerHTML = `<div class="pad pin">
       <div class="padh">
-        <div class="padlim">Who is signing this off?</div>
+        <div class="padlim">${who ? esc(who) : 'Who is signing this off?'}</div>
         <div class="padname">Enter your ${PIN_LENGTH}-digit PIN</div>
         <div class="dots">${Array.from({length: PIN_LENGTH}, (_, i) => i).map(i =>
           `<span class="dot2 ${i < buf.length ? 'on' : ''}"></span>`).join('')}</div>
@@ -1511,143 +1511,152 @@ async function submit(pin) {
 
 /* --------------------------------------------------- corrective action */
 
+/* What is kept in each place — offered when food has to be binned. */
+const CONTENTS = [
+  [/salad/i,      ['Baby spinach', 'Supergreens', 'Iceberg lettuce']],
+  [/bain marie/i, ['Greek yoghurt 4', 'Zaha 4', 'Mango 6', 'Chilli 5', 'Herb 9', 'Hummus', 'Guac',
+                   'Red cabbage slaw', 'Cucumber + tomato', 'Grated cheese', 'Broccoli', 'Chickpea chaat',
+                   'Beets', 'Spicy corn', 'Pickled red onions', 'Kalamata olives']],
+  // bottled and canned drinks are fine warm and can be re-cooled — only these two are binned
+  [/drink/i,      ['Mango lassi', 'Lychee green tea'], 'Bottled and canned drinks are fine — they can be cooled again. Only the lassi and the lychee green tea get binned.']
+];
+
 function corrective(fails, i, sub) {
   const f = fails[i];
-  const started = f.started_at ? dayTime(f.started_at) : null;
-  const basis = {
-    last_pass_today:  'last confirmed good today',
-    last_check_today: 'last checked today',
-    shift_start:      'no earlier check today — since the shift opened',
-    staff:            'you said',
-    unknown:          'not known'
-  }[f.started_basis] || '';
-
-  /* Does the reading name a food, or a cupboard?
-     "Lamb 58°C" already answers "which food" — asking again, and offering
-     Dairy and Prepped salads, insults the person holding the probe.
-     "Walk-in chiller 12°C" genuinely does not: a chiller holds twenty
-     things and the law wants to know which of them were at risk. */
   const unit    = (JOB ? [...(JOB.items || []), ...(JOB.units || [])] : []).find(x => x.name === f.unit) || {};
   const store   = /storage|chiller|freez|fridge|ambient|cold holding|bain marie/i.test((unit.basis || '') + ' ' + (f.unit || ''));
   const cooking = /cooking|calibrat|probe|core/i.test(unit.basis || f.unit || '');
-  const knowsFood = !store && !cooking;          // the unit IS the food
-
-  const FOODS = store
-    ? ['Everything in it', 'Prepped salads', 'Dairy', 'Raw meat', 'Cooked food']
-    : [];
   const cooling = /cooling/i.test(unit.basis || '');
-  // cooked food not below 8°C in time cannot be saved by moving or reheating it
-  const fz = /freez/i.test(unit.basis || f.unit || '');
-  const ACTS = cooling ? ['Binned it']
-    : store ? [`Moved the food to another ${fz ? 'freezer' : 'fridge'}`, 'Binned the food',
-               'Door was left open / adjusted it', 'Called engineer']
-    : ['Binned it', 'Moved to another unit', 'Reheated', 'Called engineer'];
+  const fz      = /freez/i.test((unit.basis || '') + ' ' + (f.unit || ''));
+  const cold    = f.limit_kind === 'min';
+  const place   = (f.unit || '').toLowerCase();
+  const kept    = store ? (CONTENTS.find(([re]) => re.test(f.unit || '')) || []) : [];
+  const items   = kept[1] || [];
+  const onlyNote = kept[2] || '';   // set = only the listed items can be binned, never "all of it"
+  const BIN     = 'bin';
 
-  let food = knowsFood ? f.unit : '', qty = '', act = '', override = null;
-  let foodOther = false, actOther = false;
+  // tap-only answers; binning always needs a manager or lead guide
+  const ACTS = cooling ? []
+    : store ? [/chiller/i.test(f.unit || '') ? `Moved the food to another ${fz ? 'freezer' : 'fridge'}`
+                                             : fz ? 'Moved the food to another freezer'
+                                                  : 'Moved the food to the chiller downstairs',
+               'Door was left open — I closed it', 'Called the engineer']
+    : ['Reheated it', 'Moved it to another unit', 'Called the engineer'];
+
+  let step = cooking ? 'food' : 'act';
+  let food = cooking ? '' : (store ? `Everything in the ${place}` : f.unit);
+  let act = '', other = false, binAll = false, binned = [];
+
+  const head = () => `
+    <div class="alert">
+      <div class="alertt">${esc(f.unit)} is too ${cold ? 'cold' : 'warm'} — ${f.value}°C</div>
+      <div class="alerts">It must be ${f.limit}°C or ${cold ? 'above' : 'below'}.${
+        fails.length > 1 ? ` · ${i + 1} of ${fails.length}` : ''}</div>
+    </div>`;
 
   const draw = () => {
-    const ready = food.trim() && act.trim();
-    panel().innerHTML = `
-      <div class="alert">
-        <div class="alertt">${esc(f.unit)} is out of range — ${f.value}°C</div>
-        <div class="alerts">Limit is ${f.limit}°C. This has to be recorded before you carry on.</div>
-      </div>
-      <div class="pbody">
-        <p class="calead">The law needs six things.
-          <b>We already know ${knowsFood ? 'five' : 'four'}.</b></p>
-        <div class="known">
-          <div><span>When it started</span><b>${started ? esc(started) : 'Not known'}</b>
-            <i>${esc(basis)}</i><button class="tiny" id="fix">Change</button></div>
-          <div><span>How far out</span><b>${Math.abs(f.value - f.limit).toFixed(1)}°C ${f.limit_kind === 'min' ? 'below' : 'above'}</b></div>
-          <div><span>Who found it</span><b>${esc(sub.signed_by)}</b><i>just now</i></div>
-          <div><span>Back to normal</span><b>Re-check in 30 minutes</b>
-            <i>${store ? 'it appears at the top of the board' : 'not needed if you bin it'}</i></div>
-          ${knowsFood ? `<div><span>Which food</span><b>${esc(f.unit)}</b>
-            <i>this is what you probed</i><button class="tiny" id="notit">Not that</button></div>` : ''}
-        </div>
+    let body = '', foot = '';
 
-        ${knowsFood ? '' : `
-        <div class="ask"><span class="asklab">${store
-            ? 'What food was in there?'
-            : 'Which food was this?'}</span>
-          ${FOODS.length ? `<div class="opts" id="foods">
-            ${FOODS.map(x => `<button class="opt ${food === x && !foodOther ? 'on' : ''}"
-                data-f="${esc(x)}">${esc(x)}</button>`).join('')}
-            <button class="opt ${foodOther ? 'on' : ''}" data-fo="1">Something else</button>
-          </div>` : ''}
-          ${(foodOther || !FOODS.length)
-            ? `<input class="inp otherin" id="foodtx" placeholder="Which food? e.g. lamb kofte"
-                 value="${esc(foodOther || !FOODS.length ? food : '')}">` : ''}
+    if (step === 'food') {
+      body = `<p class="cq">Which food was it?</p>
+        <input class="inp big" id="foodtx" placeholder="e.g. lamb kofte" value="${esc(food)}">`;
+      foot = `<button class="signbtn ${food.trim() ? '' : 'off'}" id="next">Next</button>`;
+    }
+
+    if (step === 'act') {
+      body = `<p class="cq">What did you do?</p>
+        <div class="bigopts">
+          ${ACTS.map(x => `<button class="bigopt ${act === x ? 'on' : ''}" data-a="${esc(x)}">${esc(x)}</button>`).join('')}
+          <button class="bigopt bin" data-a="${BIN}">It needs binning
+            <small>A manager or lead guide must do this</small></button>
+          <button class="bigopt quiet ${other ? 'on' : ''}" data-other="1">Something else</button>
+        </div>
+        ${other ? `<input class="inp big" id="acttx" placeholder="What did you do?" value="${esc(act)}">` : ''}`;
+      foot = other ? `<button class="signbtn ${act.trim() ? '' : 'off'}" id="next">Next</button>` : '';
+    }
+
+    if (step === 'bin') {
+      body = `<p class="cq">What's being binned?</p>
+        ${onlyNote ? `<p class="cnote">${esc(onlyNote)}</p>` : `<div class="bigopts">
+          <button class="bigopt ${binAll ? 'on' : ''}" data-all="1">${binAll ? '✓ ' : ''}All of it</button>
         </div>`}
+        ${items.length ? `<p class="cnote">${onlyNote ? 'Tap each one being binned' : 'Or tap each one being binned'}</p>
+          <div class="tiles">${items.map(x =>
+            `<button class="tile ${binned.includes(x) ? 'on' : ''}" data-it="${esc(x)}">${
+              binned.includes(x) ? '✓ ' : ''}${esc(x)}</button>`).join('')}</div>` : ''}`;
+      foot = `<button class="signbtn ${binAll || binned.length ? '' : 'off'}" id="next">${
+        binAll || binned.length ? 'Next' : 'Tap what is being binned'}</button>`;
+    }
 
-        <div class="ask"><span class="asklab">How much?</span>
-          <input class="inp" id="qty" placeholder="e.g. one full tray, about 4kg" value="${esc(qty)}">
+    if (step === 'check') {
+      const isBin = act === BIN;
+      const what = isBin
+        ? (binned.length ? 'Binned: ' + binned.join(', ') : store ? 'Binned everything in it' : 'Binned it')
+        : act;
+      const recheck = store || !isBin;
+      body = `<p class="cq">Check and save</p>
+        <div class="sumcard">
+          ${cooking || (!store && food !== f.unit) ? `<div><span>Food</span><b>${esc(food)}</b></div>` : ''}
+          <div><span>What happened</span><b>${esc(what)}</b></div>
+          <div><span>Next</span><b>${recheck
+            ? 'Re-check in 30 minutes — it will show at the top of the board'
+            : 'Nothing more to do'}</b></div>
         </div>
+        <button class="backbtn" id="back">← Change my answer</button>`;
+      foot = `<button class="signbtn ${isBin ? 'mgr' : ''}" id="save">${isBin
+        ? 'Manager or lead guide — sign with your PIN' : 'Save with your PIN'}</button>`;
+    }
 
-        <div class="ask"><span class="asklab">What did you do?</span>
-          <div class="opts" id="acts">
-            ${ACTS.map(x => `<button class="opt ${act === x && !actOther ? 'on' : ''}"
-                data-a="${esc(x)}">${esc(x)}</button>`).join('')}
-            <button class="opt ${actOther ? 'on' : ''}" data-ao="1">Something else</button>
-          </div>
-          ${actOther ? `<input class="inp otherin" id="acttx"
-              placeholder="What did you do? Write it in your own words" value="${esc(act)}">` : ''}
-        </div>
-      </div>
-      <div class="pfoot">
-        <button class="signbtn ${ready ? '' : 'off'}" ${ready ? '' : 'disabled'}>
-          ${ready ? 'Save record with your PIN'
-            : !food.trim() ? 'Say which food' : 'Say what you did'}
-        </button>
-      </div>`;
+    panel().innerHTML = head() + `<div class="pbody">${body}</div>` + (foot ? `<div class="pfoot">${foot}</div>` : '');
 
-    panel().querySelectorAll('[data-f]').forEach(b => b.onclick = () => {
-      food = b.dataset.f; foodOther = false; draw(); });
-    panel().querySelectorAll('[data-fo]').forEach(b => b.onclick = () => {
-      foodOther = true; food = ''; draw(); panel().querySelector('#foodtx').focus(); });
+    const q = s => panel().querySelector(s);
     panel().querySelectorAll('[data-a]').forEach(b => b.onclick = () => {
-      act = b.dataset.a; actOther = false; draw(); });
-    panel().querySelectorAll('[data-ao]').forEach(b => b.onclick = () => {
-      actOther = true; act = ''; draw(); panel().querySelector('#acttx').focus(); });
+      act = b.dataset.a; other = false; binAll = false; binned = [];
+      step = act === BIN ? (store ? 'bin' : 'check') : 'check'; draw(); });
+    const ob = q('[data-other]');
+    if (ob) ob.onclick = () => { other = true; act = ''; draw(); q('#acttx').focus(); };
+    const all = q('[data-all]');
+    if (all) all.onclick = () => { binAll = true; binned = []; draw(); };
+    panel().querySelectorAll('[data-it]').forEach(b => b.onclick = () => {
+      const x = b.dataset.it;
+      binAll = false;
+      binned = binned.includes(x) ? binned.filter(y => y !== x) : [...binned, x];
+      if (!onlyNote && binned.length === items.length) { binAll = true; binned = []; }   // every one = all of it
+      draw(); });
 
     // typing must not redraw — that would steal the keyboard on every key
-    const bind = (id, set) => { const el = panel().querySelector(id); if (el) el.oninput = e => {
-      set(e.target.value);
-      const btn = panel().querySelector('.signbtn');
-      const ok = food.trim() && act.trim();
-      btn.classList.toggle('off', !ok); btn.disabled = !ok;
-      btn.textContent = ok ? 'Save record with your PIN'
-        : !food.trim() ? 'Say which food' : 'Say what you did';
-      btn.onclick = ok ? save : null;
-    }; };
-    bind('#qty',    v => qty = v);
-    bind('#foodtx', v => food = v);
-    bind('#acttx',  v => act = v);
-
-    const nt = $('notit');
-    if (nt) nt.onclick = () => { food = ''; foodOther = true; draw(); };
-
-    $('fix').onclick = () => {
-      const t = prompt('When was it last definitely fine? e.g. 13:00', '');
-      if (!t || !/^\d{1,2}:\d{2}$/.test(t)) return;
-      const d = new Date(); const [h, m] = t.split(':');
-      d.setHours(+h, +m, 0, 0); override = d.toISOString(); draw();
+    const nx = q('#next');
+    const live = (id, set, ok) => { const el = q(id); if (el) el.oninput = e => {
+      set(e.target.value); nx.classList.toggle('off', !ok()); }; };
+    live('#foodtx', v => food = v, () => food.trim());
+    live('#acttx',  v => act = v,  () => act.trim());
+    if (nx) nx.onclick = () => {
+      if (step === 'food') { if (food.trim()) { step = 'act'; draw(); } return; }
+      if (step === 'act')  { if (act.trim()) { step = 'check'; draw(); } return; }
+      if (step === 'bin')  { if (binAll || binned.length) { step = 'check'; draw(); } }
     };
-    const sgn = panel().querySelector('.signbtn:not(.off)');
-    if (sgn) sgn.onclick = save;
+    const bk = q('#back');
+    if (bk) bk.onclick = () => { step = 'act'; draw(); };
+    const sv = q('#save');
+    if (sv) sv.onclick = save;
   };
 
-  const save = () => askPin(async pin => {
-    const { data, error } = await db.rpc('submit_corrective', {
-      p_pin: pin, p_reading: f.reading_id, p_food: food.trim(),
-      p_quantity: qty.trim() || 'not stated', p_action: act.trim(), p_started_at: override
-    });
-    if (error) return { error: error.message };
-    if (!data.ok) return { error: data.error };
-    if (i + 1 < fails.length) { corrective(fails, i + 1, sub); return; }
-    closeSheet(); celebrate(sub, true);
-  });
+  const save = () => {
+    const isBin = act === BIN;
+    const action = isBin ? (store ? 'Binned the food' : 'Binned it') : act.trim();
+    const qty = isBin ? (binned.length ? binned.join(', ') : 'All of it')
+              : store ? 'Everything in it' : 'not stated';
+    askPin(async pin => {
+      const { data, error } = await db.rpc('submit_corrective', {
+        p_pin: pin, p_reading: f.reading_id, p_food: food.trim(),
+        p_quantity: qty, p_action: action, p_started_at: null
+      });
+      if (error) return { error: error.message };
+      if (!data.ok) return { error: data.error };
+      if (i + 1 < fails.length) { corrective(fails, i + 1, sub); return; }
+      closeSheet(); celebrate(sub, true);
+    }, isBin ? 'Manager or lead guide only' : null);
+  };
 
   draw();
 }

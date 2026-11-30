@@ -352,7 +352,7 @@ async function viewPeopleV2() {
   m.innerHTML = `<h1>People</h1><p class="sub">Loading…</p>`;
   await ensureStations();
   let { data: staff, error } = await db.from('staff')
-    .select('id,name,job_title,email,role,pin_hash,pin_set_at,active,left_on,home_station,works_stations').order('name');
+    .select('id,name,job_title,email,role,position,pin_hash,pin_set_at,active,left_on,home_station,works_stations').order('name');
   if (error) return m.innerHTML = `<h1>People</h1><div class="empty">${esc(error.message)}</div>`;
   const { data: last } = await db.from('records').select('signed_by,signed_at').order('signed_at', { ascending: false }).limit(500);
   const lastBy = {}; (last || []).forEach(r => { if (!lastBy[r.signed_by]) lastBy[r.signed_by] = r.signed_at; });
@@ -364,7 +364,7 @@ async function viewPeopleV2() {
   const row = (s, sideId) => {
     const others = ws(s).filter(id => id !== sideId).map(id => STATIONS.find(x => x.id === id)).filter(Boolean);
     return `<button class="row" data-person="${s.id}">
-      <span class="rn">${esc(s.name)}${s.role !== 'staff' ? ` <span class="chip grey">${s.role === 'admin' ? 'founder' : s.role}</span>` : ''}</span>
+      <span class="rn">${esc(s.name)}${s.role !== 'staff' ? ` <span class="chip grey">${s.role === 'admin' ? 'founder' : s.role}</span>` : ''}${s.position === 'lead_guide' ? ' <span class="chip grey">lead guide</span>' : ''}</span>
       <span class="rm">${esc(s.job_title || '')}</span>
       ${others.length ? `<span class="rm">also ${others.map(x => esc(sideName(x) + (sideWhere(x).startsWith('Down') ? ' (kitchen)' : ''))).join(', ')}</span>` : ''}
       <span class="rm">${lastBy[s.id] ? 'last signed ' + dayTime(lastBy[s.id]) : 'never signed'}</span>

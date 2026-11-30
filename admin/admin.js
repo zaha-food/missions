@@ -828,7 +828,7 @@ async function viewPeopleOld() {
   }
   // works_stations (file 59) — falls back if that column is not there yet
   let { data: staff, error } = await db.from('staff')
-    .select('id,name,job_title,email,role,pin_hash,pin_set_at,active,left_on,home_station,works_stations')
+    .select('id,name,job_title,email,role,position,pin_hash,pin_set_at,active,left_on,home_station,works_stations')
     .order('active', { ascending: false }).order('name');
   if (error) ({ data: staff, error } = await db.from('staff')
     .select('id,name,job_title,email,role,pin_hash,pin_set_at,active,left_on,home_station')
@@ -911,6 +911,14 @@ function personPanel(p0) {
         <div class="ask"><span class="asklab">Permission level</span>
           <select class="finp" id="prole">${Object.entries(ROLES).map(([v, l]) =>
             `<option value="${v}" ${v === P.role ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+        <div class="ask" id="leadwrap" style="${P.role === 'staff' ? '' : 'display:none'}">
+          <span class="asklab">Lead guide</span>
+          <div class="opts">
+            <button class="opt ${P.position === 'lead_guide' ? 'on' : ''}" data-lead="1">Yes</button>
+            <button class="opt ${P.position === 'lead_guide' ? '' : 'on'}" data-lead="0">No</button>
+          </div>
+          <p class="dmeta" style="margin-top:6px">A lead guide can approve binning food when a
+            temperature fails. Managers and founders always can.</p></div>
         <div class="ask" id="emailwrap" style="${P.role === 'staff' ? 'display:none' : ''}">
           <span class="asklab">Email — needed to sign in to this back end</span>
           <input class="finp" id="pemail" value="${esc(P.email || '')}" placeholder="name@zaha.global">
@@ -934,7 +942,10 @@ function personPanel(p0) {
       draw(pin);
     });
     $('prole').onchange = e => { P.role = e.target.value;
-      $('emailwrap').style.display = P.role === 'staff' ? 'none' : ''; };
+      $('emailwrap').style.display = P.role === 'staff' ? 'none' : '';
+      $('leadwrap').style.display = P.role === 'staff' ? '' : 'none'; };
+    p.querySelectorAll('[data-lead]').forEach(b => b.onclick = () => {
+      P.position = b.dataset.lead === '1' ? 'lead_guide' : null; draw(pin); });
     if ($('pemail')) $('pemail').oninput = e => P.email = e.target.value;
     if ($('printpin')) $('printpin').onclick = () => printSlip(P.name, pin);
     if ($('againpin')) $('againpin').onclick = async () => {
@@ -960,6 +971,7 @@ async function save(P, isNew, draw) {
     const { data: site } = await db.from('sites').select('id').limit(1).single();
     const row = { site_id: site.id, name: P.name.trim(), job_title: P.job_title || null,
                   home_station: P.works_stations[0] || null, works_stations: P.works_stations, role: P.role,
+                  position: P.role === 'staff' ? (P.position || null) : null,
                   email: P.role === 'staff' ? null : (P.email || '').trim().toLowerCase() || null };
     if (isNew) {
       const { data, error } = await db.from('staff').insert(row).select('id').single();

@@ -190,6 +190,28 @@ button{font-family:inherit;-webkit-tap-highlight-color:rgba(194,75,58,.18)}
 .alert{background:var(--fail);color:#fff;padding:16px 22px;flex:none}
 .alertt{font-size:19px;font-weight:600;margin-bottom:3px}
 .alerts{font-size:14px;font-weight:300;opacity:.92}
+.cq{font-size:24px;font-weight:600;margin:6px 0 16px;color:var(--charcoal)}
+.cnote{font-size:14px;color:#7a7771;margin:18px 0 10px}
+.bigopts{display:flex;flex-direction:column;gap:10px}
+.bigopt{width:100%;text-align:left;background:#fff;border:2px solid var(--mist);cursor:pointer;
+  font-size:19px;font-weight:500;padding:20px 20px;color:var(--charcoal);font-family:inherit}
+.bigopt small{display:block;font-size:13px;font-weight:400;color:#7a7771;margin-top:4px}
+.bigopt.on{background:var(--charcoal);color:#fff;border-color:var(--charcoal)}
+.bigopt.bin{border-color:var(--fail);color:var(--fail)}
+.bigopt.quiet{border:none;background:none;font-size:15px;color:#7a7771;padding:10px 4px;text-decoration:underline}
+.bigopt.quiet.on{background:none;color:var(--charcoal)}
+.inp.big{font-size:18px;padding:16px;margin-top:12px}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.tile{background:#fff;border:1px solid var(--mist);font-size:15px;padding:16px 12px;cursor:pointer;
+  text-align:left;color:var(--charcoal);font-family:inherit;min-height:56px}
+.tile.on{background:var(--charcoal);color:#fff;border-color:var(--charcoal)}
+.sumcard{background:#fff;border:1px solid var(--mist);margin-bottom:12px}
+.sumcard>div{padding:14px 16px;border-top:1px solid var(--mist)}
+.sumcard>div:first-child{border-top:none}
+.sumcard span{display:block;font-size:11px;letter-spacing:.11em;text-transform:uppercase;color:#8a8681;margin-bottom:4px}
+.sumcard b{display:block;font-size:18px;font-weight:500}
+.signbtn.mgr{background:var(--fail)}
+.backbtn{background:#fff;border:1px solid var(--stone);font-size:16px;padding:14px 18px;cursor:pointer;color:var(--charcoal);font-family:inherit}
 .calead{font-size:14px;font-weight:300;color:#5c5955;margin:0 0 14px}
 .known{display:grid;grid-template-columns:1fr 1fr;gap:11px;margin-bottom:20px}
 .known>div{background:#fff;border:1px solid var(--mist);padding:11px 13px}
@@ -546,6 +568,6 @@ button{font-family:inherit;-webkit-tap-highlight-color:rgba(194,75,58,.18)}
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="../config.js"></script>
-<script src="app.js?v=34"></script>
+<script src="app.js?v=35"></script>
 </body>
 </html>
