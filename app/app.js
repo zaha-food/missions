@@ -318,7 +318,7 @@ function render() {
   const rbar = $('rembar');
   if (rbar) {
     const r = STATE.reminders || [];
-    rbar.hidden = !r.length;            // no reminders, no bar
+    rbar.hidden = true;                 // reminder bar off on the iPad (user, 2026-11-30)
     rbar.querySelector('.remtext').innerHTML = r.length
       ? r.map(x => `<b>${esc(x.name)}</b> — ${esc(x.intro || '')}`).join(' · ')
       : 'No reminders set';
