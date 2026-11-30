@@ -505,8 +505,10 @@ function renderSolo(now, worstId, lateAgo) {
     INLINE_EL = $('ipanel');
   }
 
-  // "expired" = not needed (e.g. due before launch) — off the timeline
-  const mine = STATE.occ.filter(o => o.station_id === st.id && o.checks.kind !== 'incident' && o.status !== 'expired');
+  // the whole day stays on the timeline. "expired" = not needed (e.g. due
+  // before launch): shown greyed, can't be opened, not counted
+  const all  = STATE.occ.filter(o => o.station_id === st.id && o.checks.kind !== 'incident');
+  const mine = all.filter(o => o.status !== 'expired');
   const open = mine.filter(o => o.status === 'pending');
   const part = mine.filter(o => partDone(o));
   const shut = mine.filter(o => o.status !== 'pending' && !partDone(o));
@@ -558,7 +560,7 @@ function renderSolo(now, worstId, lateAgo) {
     const d = STATE.done[o.id];
     const by = o.checks.done_by;   // lead_guide | guide — blue | green
     const isDone = o.status === 'done' && !partDone(o);
-    const st2 = isDone ? 'done' : o.status === 'missed' ? 'missed' : partDone(o) ? 'part'
+    const st2 = isDone ? 'done' : (o.status === 'missed' || o.status === 'expired') ? 'missed' : partDone(o) ? 'part'
       : locked(o) ? 'soon'
       : u(o) === 'late' ? 'late' : ['due'].includes(u(o)) ? 'now' : 'later';
     const e = est(o);
@@ -566,12 +568,13 @@ function renderSolo(now, worstId, lateAgo) {
     const right = f && o.id === f.id ? `<span class="onscr">On screen</span>`
       : isDone ? `<span class="rm">${d ? esc(d.signed_by) + ' · ' + hhmm(d.signed_at) : 'signed'}</span>`
       : o.status === 'missed' ? `<span class="rm">missed</span>`
+      : o.status === 'expired' ? `<span class="rm">not needed</span>`
       : partDone(o) ? `<span class="prog2">${d.done} of ${d.total}</span>`
       : got ? `<span class="prog2">${got} of ${dr.total}</span>`
       : st2 === 'late' ? `<span class="lateage">${lateAgo(o)}</span>`
       // the rail already shows when it opens, so the tag stays short
       : notYet(o) ? `<span class="opens">${locked(o) ? 'Not open yet' : 'Unlocked for testing'}</span>` : '';
-    const b = document.createElement(o.status === 'missed' ? 'div' : 'button');
+    const b = document.createElement(o.status === 'missed' || o.status === 'expired' ? 'div' : 'button');
     b.className = `tlc ${st2}` + (by ? ' by-' + by : '') + (f && o.id === f.id ? ' sel' : '') + (o.id === worstId ? ' worst' : '');
     // a long task is a tall block — Opening reads as the morning, a temp log as a moment
     if (e) b.style.minHeight = Math.max(52, Math.min(170, e * 1.5)) + 'px';
@@ -581,7 +584,7 @@ function renderSolo(now, worstId, lateAgo) {
       <span class="tlm">${o.due_at ? `<b class="tlby">Done by ${hhmm(o.due_at)}</b>` : '<span></span>'}${
         // the deadline reads first; how long it takes sits quietly on the right
         e ? `<span class="tlmin">~${e} min</span>` : ''}</span>`;
-    if (o.status === 'missed') return b;
+    if (o.status === 'missed' || o.status === 'expired') return b;
     b.onclick = isDone ? () => openDone(o) : () => { STATE.focusId = o.id; render(); };
     return b;
   };
@@ -596,7 +599,7 @@ function renderSolo(now, worstId, lateAgo) {
     dl.appendChild(box);
   }
 
-  const timed = mine.filter(o => o.due_at).map(o => ({ t: mins(startOf(o)), o }));
+  const timed = all.filter(o => o.due_at).map(o => ({ t: mins(startOf(o)), o }));
   const opens = STATE.opensAt ? STATE.opensAt.slice(0, 5) : null;
   if (opens) {
     const [h, m] = opens.split(':').map(Number);
