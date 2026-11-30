@@ -198,6 +198,7 @@ async function load() {
   const { data: rem } = await db.from('checks')
     .select('name,intro,station_id')
     .eq('kind', 'reminder')
+    .is('archived_at', null)
     .in('station_id', STATE.stations.map(s => s.id));
   STATE.reminders = rem || [];
 
@@ -317,6 +318,7 @@ function render() {
   const rbar = $('rembar');
   if (rbar) {
     const r = STATE.reminders || [];
+    rbar.hidden = !r.length;            // no reminders, no bar
     rbar.querySelector('.remtext').innerHTML = r.length
       ? r.map(x => `<b>${esc(x.name)}</b> — ${esc(x.intro || '')}`).join(' · ')
       : 'No reminders set';
@@ -535,6 +537,16 @@ function renderSolo(now, worstId, lateAgo) {
   const mins = iso => { const d = new Date(iso); return d.getTime() / 60000; };
   const nowM = now.getTime() / 60000;
   const dl = $('daylist');
+  // a finger on the timeline: don't redraw under it (it would stop the
+  // scroll dead) — try again once it has been let go
+  if (!dl.dataset.touch) {
+    dl.dataset.touch = '1';
+    dl.addEventListener('touchstart', () => { STATE.tlTouching = true; STATE.tlTouched = Date.now(); }, { passive: true });
+    dl.addEventListener('touchend', () => { STATE.tlTouching = false; STATE.tlTouchEnd = STATE.tlTouched = Date.now(); }, { passive: true });
+  }
+  if (STATE.tlTouching || Date.now() - (STATE.tlTouchEnd || 0) < 1500) {
+    clearTimeout(STATE.tlRetry); STATE.tlRetry = setTimeout(render, 1700);
+  } else {
   const keep = dl.scrollTop;
   dl.innerHTML = '';
 
@@ -622,12 +634,14 @@ function renderSolo(now, worstId, lateAgo) {
   dl.appendChild(rail);
   if (!mine.length) dl.insertAdjacentHTML('beforeend', `<div class="row2 done"><span class="n2">Nothing scheduled today.</span></div>`);
 
-  // keep NOW in view — unless someone has just scrolled to look at something
+  // keep NOW in view — unless someone has scrolled to look back at the
+  // day; then stay where they left it for 3 minutes
   dl.onscroll = () => { if (STATE.tlAuto) STATE.tlAuto = false; else STATE.tlTouched = Date.now(); };
-  if (nowEl && Date.now() - (STATE.tlTouched || 0) > 60000) {
+  if (nowEl && Date.now() - (STATE.tlTouched || 0) > 180000) {
     const to = Math.max(0, nowEl.offsetTop - dl.clientHeight * 0.35);
     if (Math.abs(dl.scrollTop - to) > 2) { STATE.tlAuto = true; dl.scrollTop = to; }
   } else dl.scrollTop = keep;
+  }
 
   // the left pane — leave it alone if it already shows the right task,
   // or if a pop-up or a corrective action is in progress
