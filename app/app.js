@@ -1715,7 +1715,9 @@ function corrective(fails, i, sub) {
 /* ------------------------------------------------------------ finishing */
 
 function celebrate(sub, hadFailure, offline) {
-  const J = JOB || LAST_JOB;
+  // every caller has just closed the task, so LAST_JOB is the one signed.
+  // (JOB may already be the NEXT task, opened on the left by the redraw.)
+  const J = LAST_JOB || JOB;
   const st = STATE.stations.find(x => x.id === (J ? J.occ.station_id : null))
           || STATE.stations[0];
   const name = J ? J.occ.checks.name : '';
