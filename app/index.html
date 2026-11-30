@@ -504,6 +504,10 @@ button{font-family:inherit;-webkit-tap-highlight-color:rgba(194,75,58,.18)}
 .tlc.done{background:#F5F4F1;color:#8a8681}
 .tlc.missed{background:#F5F4F1;color:#8a8681;cursor:default}
 .tlc.sel{border:2px solid var(--charcoal);box-shadow:0 2px 0 var(--charcoal)}
+.tlc.late.sel{border:2px solid var(--fail);border-left:6px solid var(--fail);box-shadow:0 2px 0 var(--fail)}
+.tlc.late.worst{animation:pulse 1.8s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){ .tlc.late.worst{animation:none;background:#F2D6D1} }
+.latebar{background:var(--fail);color:#fff;font-size:15px;font-weight:600;padding:8px 16px;flex:none}
 .tli:has(.tlc.done) .tldot{background:var(--pass);border-color:var(--pass)}
 .tli:has(.tlc.late) .tldot{border-color:var(--fail)}
 .tli:has(.tlc.sel) .tldot{background:var(--charcoal)}
@@ -513,7 +517,7 @@ button{font-family:inherit;-webkit-tap-highlight-color:rgba(194,75,58,.18)}
   font-weight:600;letter-spacing:.14em;text-transform:uppercase;padding:4px 9px}
 .tlmark.doors:before{border-top:1px dashed var(--clay)}
 .tlmark.doors span{background:#fff;color:var(--clay);border:1px solid var(--clay)}
-.cols.hasLate .tlc:not(.late):not(.sel){opacity:.55}
+.cols.hasLate .tlc:not(.late):not(.sel):not(.now){opacity:.55}
 .tlc.by-lead_guide:not(.late):not(.missed){border-left:6px solid var(--lead)}
 .tlc.by-guide:not(.late):not(.missed){border-left:6px solid var(--guide)}
 .tldot.by-lead_guide{border-color:var(--lead)}
@@ -568,6 +572,6 @@ button{font-family:inherit;-webkit-tap-highlight-color:rgba(194,75,58,.18)}
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="../config.js"></script>
-<script src="app.js?v=35"></script>
+<script src="app.js?v=36"></script>
 </body>
 </html>

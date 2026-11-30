@@ -262,13 +262,12 @@ function currentShift() {
 /* The escalation ladder, in one place:
      later  – nothing yet
      soon   – within 30 min of due. Amber, quiet.
-     due    – past its time. Clay/red, takes the hero slot.
-     late   – 15 min past. Red, pulsing bar, everything else dims.   */
+     due    – inside its window. Clay, takes the hero slot.
+     late   – past its "done by" time. Red; the most overdue one pulses.   */
 function urgency(o, now) {
   if (o.status !== 'pending' || !o.due_at) return 'later';
   const mins = (new Date(o.due_at) - now) / 60000;
-  if (mins <= -15) return 'late';
-  if (mins <= 0)   return 'due';
+  if (mins <= 0)   return 'late';    // red the moment "done by" passes
   // inside its window ("any time between 10:00 and 11:20") it is a job
   // for now, not for later — the opening must read as Start at 10:00
   if (o.appears_at && new Date(o.appears_at) <= now) return 'due';
@@ -340,7 +339,7 @@ function render() {
   const worstId = lates.length ? lates[0].id : null;
   const lateAgo = o => {
     const m = Math.round((now - new Date(o.due_at)) / 60000);
-    return m >= 60 ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm late' : m + ' min late';
+    return m >= 60 ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm late' : m < 1 ? 'Just late' : m + ' min late';
   };
 
   // Reporting a problem is not a scheduled job and never "completes", so
@@ -914,7 +913,7 @@ function drawDone() {
   const n = JOB.ticked.size;
   // keep the scroll position: entering one count must not jump to the top
   const _pb = panel().querySelector('.pbody'), _keep = _pb ? _pb.scrollTop : 0, _for = JOB.occ.id;
-  panel().innerHTML = `
+  panel().innerHTML = `${lateBar(JOB.occ)}
     <div class="jprog">
       <button class="pback">← Back</button>
       <div class="jtop"><b>${esc(o.checks.name)}${o.checks.done_by ? ` <span class="bytag by-${o.checks.done_by}">${o.checks.done_by === 'lead_guide' ? 'Lead guide' : 'Guide'}</span>` : ''}</b>
@@ -1003,7 +1002,7 @@ function drawJob() {
 
   // keep the scroll position: entering one count must not jump to the top
   const _pb = panel().querySelector('.pbody'), _keep = _pb ? _pb.scrollTop : 0, _for = JOB.occ.id;
-  panel().innerHTML = `
+  panel().innerHTML = `${lateBar(JOB.occ)}
     <div class="jprog">
       <button class="pback">← Back</button>
       <div class="jtop"><b>${esc(o.checks.name)}${o.checks.done_by ? ` <span class="bytag by-${o.checks.done_by}">${o.checks.done_by === 'lead_guide' ? 'Lead guide' : 'Guide'}</span>` : ''}</b>
@@ -1507,6 +1506,15 @@ async function submit(pin) {
 
   if (data.failures && data.failures.length) { JOB.hold = true; corrective(data.failures, 0, data); return; }
   closeSheet(); celebrate(data);
+}
+
+// red strip across the top of an open task once its "done by" has passed
+function lateBar(o) {
+  if (!o || o.status !== 'pending' || !o.due_at) return '';
+  const m = Math.floor((Date.now() - new Date(o.due_at)) / 60000);
+  if (m < 0) return '';
+  const age = m >= 60 ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm late' : m < 1 ? 'Late' : m + ' min late';
+  return `<div class="latebar">${age} — was due ${hhmm(o.due_at)}</div>`;
 }
 
 /* --------------------------------------------------- corrective action */
