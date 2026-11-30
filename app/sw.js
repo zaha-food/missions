@@ -3,7 +3,7 @@
    Caches the shell so the app always starts; data is handled by the
    queue in app.js, not here. */
 
-const CACHE = 'missions-v41';
+const CACHE = 'missions-v42';
 const SHELL = [
   './',
   './index.html',
