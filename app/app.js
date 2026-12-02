@@ -1303,6 +1303,9 @@ function takePhoto(stepId) {
         hold();
       }
       JOB.photos[stepId] = path;
+      // a copy for Telegram, under a long random name nobody can guess
+      JOB.tg = JOB.tg || {};
+      JOB.tg[stepId] = { stepId, path: crypto.randomUUID() + '.jpg', blob, up: false };
       if (stepId !== 'incident') {
         JOB.ticked.add(stepId); JOB.tickAt[stepId] = serverNow().toISOString(); saveDraft();
         whoDid(by => { if (by) { JOB.tickBy[stepId] = by; saveDraft(); drawJob(); } });
@@ -1527,7 +1530,7 @@ async function submit(pin) {
   args.p_recorded_at = serverNow().toISOString();
 
   if (!navigator.onLine) {
-    await queueSubmission(args, JOB.pendingPhotos || []);
+    await queueSubmission(args, JOB.pendingPhotos || [], null, Object.values(JOB.tg || {}));
     markDoneLocally();
     closeSheet();
     celebrate({ signed_by: 'Saved on this iPad', was_late: false }, false, true);
@@ -1541,7 +1544,7 @@ async function submit(pin) {
 
   // a network failure is not a refusal — hold it rather than lose it
   if (error && (!navigator.onLine || /fetch|network|failed/i.test(error.message || ''))) {
-    await queueSubmission(args, JOB.pendingPhotos || []);
+    await queueSubmission(args, JOB.pendingPhotos || [], null, Object.values(JOB.tg || {}));
     markDoneLocally();
     closeSheet();
     celebrate({ signed_by: 'Saved on this iPad', was_late: false }, false, true);
@@ -1564,6 +1567,7 @@ async function submit(pin) {
   dropDraft(JOB.occ.id);
   if (!JOB.inline) render();
 
+  postTg(JOB.occ.id, Object.values(JOB.tg || {}));     // photos to Telegram, in the background
   if (data.failures && data.failures.length) { JOB.hold = true; corrective(data.failures, 0, data); return; }
   closeSheet(); celebrate(data);
 }
@@ -2076,10 +2080,28 @@ window.addEventListener('online',  () => { ONLINE = true;  refreshQueueBadge(); 
 window.addEventListener('offline', () => { ONLINE = false; refreshQueueBadge(); });
 
 /* a submission that could not reach the server, kept until it can */
-async function queueSubmission(args, photoBlobs, rpc) {
+/* Photos to Telegram. The managers' chat gets each photo from a signed
+   task — uploaded to a public bucket under a random name, then posted by
+   the server (which holds the bot token). Never blocks the iPad: if it
+   fails, the record is still saved and the photo is still in evidence. */
+async function postTg(occ, list) {
+  if (!occ || !list || !list.length) return;
+  try {
+    for (const x of list) {
+      if (x.up) continue;
+      const { error } = await db.storage.from('tg-photos').upload(x.path, x.blob, { contentType: 'image/jpeg' });
+      if (error && !/exists/i.test(error.message)) return;
+      x.up = true;
+    }
+    await db.rpc('post_photos', { p_occurrence: occ,
+      p_photos: list.map(x => ({ step_id: x.stepId, path: x.path })) });
+  } catch (e) { console.warn('photo to Telegram failed', e); }
+}
+
+async function queueSubmission(args, photoBlobs, rpc, tg) {
   const id = 'q' + Date.now() + Math.random().toString(16).slice(2);
   await IDB.put('queue', { id, args, photoBlobs: photoBlobs || [], at: Date.now(),
-                           rpc: rpc || 'submit_check' });
+                           rpc: rpc || 'submit_check', tg: tg || [] });
   await refreshQueueBadge();
   return id;
 }
@@ -2112,6 +2134,7 @@ async function flushQueue() {
       // a rejection from the server is final — keeping it would retry forever
       await IDB.del('queue', it.id);
       if (data && data.ok === false) console.warn('queued item refused:', data.error);
+      else if ((it.tg || []).length) postTg(args.p_occurrence, it.tg);
     } catch (e) {
       break;   // still unreachable; leave the rest for next time
     }
