@@ -2098,6 +2098,26 @@ async function postTg(occ, list) {
   } catch (e) { console.warn('photo to Telegram failed', e); }
 }
 
+/* Once a day: delete Telegram copies over 30 days old (they're in the
+   Telegram chat by then). The server only allows deleting old ones. */
+async function cleanTg() {
+  const today = todayLondon();
+  try { if (localStorage.getItem('missions_tg_clean') === today) return; } catch {}
+  if (!navigator.onLine) return;
+  try {
+    const { data: due, error } = await db.rpc('tg_photos_due');
+    if (error || !Array.isArray(due)) return;
+    if (due.length) {
+      const { error: e2 } = await db.storage.from('tg-photos').remove(due);
+      if (e2) return;
+      await db.rpc('tg_photos_cleared', { p_paths: due });
+    }
+    try { localStorage.setItem('missions_tg_clean', today); } catch {}
+  } catch {}
+}
+setTimeout(cleanTg, 60000);
+setInterval(cleanTg, 3 * 3600000);
+
 async function queueSubmission(args, photoBlobs, rpc, tg) {
   const id = 'q' + Date.now() + Math.random().toString(16).slice(2);
   await IDB.put('queue', { id, args, photoBlobs: photoBlobs || [], at: Date.now(),
