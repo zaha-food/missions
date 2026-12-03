@@ -507,8 +507,9 @@ function render() {
    right can be tapped to bring it over instead — the kitchen can still
    work out of order. The left pane is only rebuilt when the task on it
    changes, so a refresh never disturbs someone mid-task. */
-/* The front door: one tile per role — just who, and where. (Progress lives
-   on the Team Lead overview, not here.) */
+/* The front door: one tile per ROLE — nothing about floors or places, so it
+   works the same at any site (e.g. the US, which has no upstairs/downstairs).
+   Progress lives on the Team Lead overview, not here. */
 function renderPicker(now) {
   const cols = $('cols');
   INLINE_EL = null;
@@ -518,7 +519,6 @@ function renderPicker(now) {
     const live = st.live !== false;
     return `<button class="rtile ${live ? '' : 'soon'}" ${live ? `data-role="${st.id}"` : 'disabled'}>
       <span class="rname">${esc(st.label || st.name)}</span>
-      <span class="rplace">${esc(st.place || st.areaName || '')}</span>
       ${live ? '' : '<span class="rstat">Coming soon</span>'}
     </button>`;
   };
