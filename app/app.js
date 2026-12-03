@@ -77,7 +77,7 @@ function setRole(id) {
   load();
 }
 window.setRole = setRole;
-const ROLE_ORDER = ['Guide', 'Grill Maker', 'Prep Maker'];
+const ROLE_ORDER = ['Guide', 'Maker – Grill', 'Maker – Prep', 'Grill Maker', 'Prep Maker'];
 
 function pairScreen(err) {
   $('msg').classList.remove('hide');
