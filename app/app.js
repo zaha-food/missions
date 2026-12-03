@@ -507,23 +507,19 @@ function render() {
    right can be tapped to bring it over instead — the kitchen can still
    work out of order. The left pane is only rebuilt when the task on it
    changes, so a refresh never disturbs someone mid-task. */
-/* The front door: one tile per role, with today's progress on it. */
+/* The front door: one tile per role — just who, and where. (Progress lives
+   on the Team Lead overview, not here.) */
 function renderPicker(now) {
   const cols = $('cols');
   INLINE_EL = null;
   const order = st => { const i = ROLE_ORDER.indexOf(st.label); return i < 0 ? 99 : i; };
   const sts = [...(STATE.allStations || [])].sort((a, b) => order(a) - order(b) || a.areaSort - b.areaSort || a.sort - b.sort);
   const tile = st => {
-    const mine = (STATE.allOcc || []).filter(o => o.station_id === st.id && o.checks.kind !== 'incident' && o.status !== 'expired');
-    const done = mine.filter(o => o.status === 'done').length;
-    const late = mine.filter(o => urgency(o, now) === 'late').length;
     const live = st.live !== false;
     return `<button class="rtile ${live ? '' : 'soon'}" ${live ? `data-role="${st.id}"` : 'disabled'}>
       <span class="rname">${esc(st.label || st.name)}</span>
       <span class="rplace">${esc(st.place || st.areaName || '')}</span>
-      <span class="rstat">${!live ? 'Coming soon'
-        : mine.length ? `${done} / ${mine.length} done${late ? ` · <b>${late} late</b>` : ''}` : 'Nothing scheduled today'}</span>
-      ${live && mine.length ? `<span class="rbar"><i style="width:${Math.round(done / mine.length * 100)}%"></i></span>` : ''}
+      ${live ? '' : '<span class="rstat">Coming soon</span>'}
     </button>`;
   };
   cols.innerHTML = `<div class="picker">
