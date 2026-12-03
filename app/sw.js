@@ -3,11 +3,11 @@
    Caches the shell so the app always starts; data is handled by the
    queue in app.js, not here. */
 
-const CACHE = 'missions-v48';
+const CACHE = 'missions-v49';
 const SHELL = [
   './',
   './index.html',
-  './app.js?v=45',
+  './app.js?v=46',
   './apple-touch-icon.png',
   './icon-512.png',
   './manifest.webmanifest',

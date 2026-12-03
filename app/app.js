@@ -63,6 +63,22 @@ const setHomeArea = id => { try { localStorage.setItem(HOME_KEY, id); } catch {}
 let VIEWING = null;
 let REVERT_AT = 0;
 
+/* THE ROLE PICKER (Phase 1). Every iPad opens on a picker — Guide, Grill
+   Maker, Prep Maker, Team Lead — and remembers the role it was last on.
+   It replaces the old "Other floor" switch: any iPad can open any role. */
+const ROLE_KEY = 'missions_role';
+let ROLE = (() => { try { return localStorage.getItem(ROLE_KEY) || null; } catch { return null; } })();
+function setRole(id) {
+  if (document.querySelector('.ov')) return;          // never mid-PIN or mid-pop-up
+  ROLE = id || null;
+  try { ROLE ? localStorage.setItem(ROLE_KEY, ROLE) : localStorage.removeItem(ROLE_KEY); } catch {}
+  if (JOB && JOB.inline) JOB = null;
+  if (INLINE_EL) INLINE_EL.dataset.occ = '';
+  load();
+}
+window.setRole = setRole;
+const ROLE_ORDER = ['Guide', 'Grill Maker', 'Prep Maker'];
+
 function pairScreen(err) {
   $('msg').classList.remove('hide');
   $('msg').innerHTML = `<h2>Set up this screen</h2>
@@ -128,7 +144,7 @@ async function pingDevice() {
   } catch {}
 }
 
-function backHome() { VIEWING = null; REVERT_AT = 0; load(); }
+function backHome() { VIEWING = null; REVERT_AT = 0; setRole(null); }
 window.backHome = backHome;
 
 function switchFloor() {
@@ -143,7 +159,7 @@ async function load() {
   if (!getTok()) return pairScreen();
 
   const { data: areas, error: e1 } = await db.from('areas')
-    .select('id,name,sort,stations(id,name,sort),shifts(id,name,starts,ends,sort)')
+    .select('id,name,sort,stations(id,name,sort,label,place,live),shifts(id,name,starts,ends,sort)')
     .order('sort');
   if (e1) {
     if (await loadCached()) { refreshQueueBadge(); return; }
@@ -162,29 +178,27 @@ async function load() {
     setHomeArea(a && areas.some(x => x.id === a) ? a : areas[0].id);
   }
 
-  const area = areas.find(a => a.id === (VIEWING || homeArea()));
+  // every side on every floor, for the role picker
+  STATE.allStations = areas.flatMap(a => (a.stations || []).map(st => ({ ...st, areaName: a.name, areaSort: a.sort })))
+    .sort((x, y) => x.areaSort - y.areaSort || x.sort - y.sort);
+  const roleSt = STATE.allStations.find(x => x.id === ROLE && x.live !== false);
+  if (ROLE && !roleSt) { ROLE = null; try { localStorage.removeItem(ROLE_KEY); } catch {} }
+  const area = roleSt ? areas.find(a => a.id === roleSt.area_id || (a.stations || []).some(x => x.id === roleSt.id))
+                      : areas.find(a => a.id === homeArea()) || areas[0];
   STATE.area = area;
 
   // testing only: the reset button vanishes once the site has a go-live date
   const { data: site } = await db.from('sites').select('go_live,opens_at').limit(1);
   STATE.testing = !!site && site.length > 0 && !site[0].go_live;
 
-  STATE.stations = (area.stations || []).sort((a, b) => a.sort - b.sort);
-  // A screen can belong to ONE station — the guides' iPad, the makers'
-  // iPad. Set remotely in Devices; empty means the whole floor.
-  const { data: scr } = await db.rpc('my_screen');
-  const wasSolo = STATE.solo;
-  STATE.solo = null;
-  if (!VIEWING && scr && scr.station_id) {
-    const only = STATE.stations.find(s => s.id === scr.station_id);
-    if (only) { STATE.stations = [only]; STATE.solo = only.id; }
-  }
-  // switched back to the whole floor: the task open on the board goes with it
-  if (wasSolo && !STATE.solo && JOB && JOB.inline) JOB = null;
+  // the board belongs to the chosen role; no role = the picker
+  STATE.solo = roleSt ? roleSt.id : null;
+  STATE.stations = roleSt ? [roleSt] : STATE.allStations;
+  if (!STATE.solo && JOB && JOB.inline) JOB = null;
   STATE.shifts = (area.shifts || []).sort((a, b) => a.sort - b.sort);
   STATE.opensAt = site && site[0] ? site[0].opens_at : null;
 
-  if (!STATE.stations.length) {
+  if (!STATE.allStations.length) {
     const home = areas.find(a => a.id === homeArea());
     $('msg').classList.remove('hide');
     $('msg').innerHTML = `<h2>${esc(area.name)} isn't set up yet</h2>
@@ -205,14 +219,16 @@ async function load() {
   const { data: occ, error: e2 } = await db.from('occurrences')
     .select('id,due_at,appears_at,status,station_id,check_version_id,checks(id,name,kind,intro,est_minutes,done_by)')
     .eq('service_date', todayLondon())
-    .in('station_id', STATE.stations.map(s => s.id))
+    .in('station_id', STATE.allStations.map(s => s.id))
     .order('due_at');
   if (e2) {
     if (await loadCached()) { refreshQueueBadge(); return; }
     return fail('Could not read today’s list', e2.message);
   }
 
-  STATE.occ = occ || [];
+  STATE.allOcc = occ || [];                     // every role's — for the picker tiles
+  const mineIds = new Set(STATE.stations.map(s => s.id));
+  STATE.occ = STATE.allOcc.filter(o => mineIds.has(o.station_id));
   pruneDrafts();
   const lists = [...new Set(STATE.occ.filter(o => o.checks.kind === 'checklist').map(o => o.check_version_id))];
   STATE.estByVer = {};
@@ -229,7 +245,7 @@ async function load() {
   catch { STATE.rechecks = []; }
   STATE.done = {};
   (dn || []).forEach(d => STATE.done[d.occurrence_id] = d);
-  IDB.put('board', { k: 'last', stations: STATE.stations, shifts: STATE.shifts,
+  IDB.put('board', { k: 'last', stations: STATE.stations, allStations: STATE.allStations, allOcc: STATE.allOcc, role: ROLE, shifts: STATE.shifts,
     opensAt: STATE.opensAt, done: STATE.done, solo: STATE.solo, estByVer: STATE.estByVer,
                      reminders: STATE.reminders, occ: STATE.occ,
                      date: todayLondon(), at: Date.now() }).catch(() => {});
@@ -244,6 +260,12 @@ async function loadCached() {
     if (!c || c.date !== todayLondon()) return false;
     STATE.stations = c.stations; STATE.shifts = c.shifts; STATE.opensAt = c.opensAt;
     STATE.reminders = c.reminders; STATE.occ = c.occ; STATE.done = c.done || {}; STATE.solo = c.solo || null; STATE.estByVer = c.estByVer || {};
+    STATE.allStations = c.allStations || c.stations || []; STATE.allOcc = c.allOcc || c.occ || [];
+    if ((c.role || null) !== ROLE) {         // offline and the role changed: rebuild from the cache
+      const rs = STATE.allStations.find(x => x.id === ROLE && x.live !== false);
+      STATE.solo = rs ? rs.id : null; STATE.stations = rs ? [rs] : STATE.allStations;
+      STATE.occ = STATE.allOcc.filter(o => STATE.stations.some(x => x.id === o.station_id));
+    }
     $('msg').classList.add('hide');
     render();
     return true;
@@ -301,19 +323,12 @@ function render() {
     now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: TZ });
   $('shiftname').textContent = '';
 
-  const away = VIEWING && VIEWING !== homeArea();
-  $('areaname').textContent = STATE.area ? STATE.area.name : '—';
-  $('areaname').className = 'areaname' + (away ? ' away' : '');
-  const vb = $('viewbar');
-  if (away) {
-    const left = Math.max(0, Math.ceil((REVERT_AT - Date.now()) / 1000));
-    const home = (STATE.areas || []).find(a => a.id === homeArea());
-    vb.innerHTML = `<b>Looking at ${esc(STATE.area.name)}</b>
-      <span>This iPad belongs to ${esc(home ? home.name : 'the other floor')} —
-        going back in ${left}s</span>
-      <button class="vbtn" onclick="backHome()">Back now</button>`;
-    vb.hidden = false;
-  } else vb.hidden = true;
+  const roleSt = STATE.solo ? (STATE.allStations || []).find(x => x.id === STATE.solo) : null;
+  $('areaname').textContent = roleSt ? (roleSt.label || roleSt.name) : 'Missions';
+  $('areaname').className = 'areaname';
+  $('viewbar').hidden = true;
+  const swb2 = $('switchbtn');
+  if (swb2) swb2.hidden = !roleSt;          // "Roles" only shows on a role's board
 
   const rbar = $('rembar');
   if (rbar) {
@@ -330,7 +345,7 @@ function render() {
   if (tb) tb.style.display = STATE.testing ? '' : 'none';
 
   const cols = $('cols');
-  if (!STATE.solo) { cols.innerHTML = ''; cols.classList.remove('issolo'); }
+  if (!STATE.solo) { cols.classList.remove('issolo'); const pb0 = $('probbtn'); if (pb0) pb0.hidden = true; return renderPicker(now); }
 
   // Worked out before the columns are drawn: a row has to be able to say
   // how late it is, and only ONE row should pulse. Six pulsing rows is the
@@ -492,6 +507,37 @@ function render() {
    right can be tapped to bring it over instead — the kitchen can still
    work out of order. The left pane is only rebuilt when the task on it
    changes, so a refresh never disturbs someone mid-task. */
+/* The front door: one tile per role, with today's progress on it. */
+function renderPicker(now) {
+  const cols = $('cols');
+  INLINE_EL = null;
+  const order = st => { const i = ROLE_ORDER.indexOf(st.label); return i < 0 ? 99 : i; };
+  const sts = [...(STATE.allStations || [])].sort((a, b) => order(a) - order(b) || a.areaSort - b.areaSort || a.sort - b.sort);
+  const tile = st => {
+    const mine = (STATE.allOcc || []).filter(o => o.station_id === st.id && o.checks.kind !== 'incident' && o.status !== 'expired');
+    const done = mine.filter(o => o.status === 'done').length;
+    const late = mine.filter(o => urgency(o, now) === 'late').length;
+    const live = st.live !== false;
+    return `<button class="rtile ${live ? '' : 'soon'}" ${live ? `data-role="${st.id}"` : 'disabled'}>
+      <span class="rname">${esc(st.label || st.name)}</span>
+      <span class="rplace">${esc(st.place || st.areaName || '')}</span>
+      <span class="rstat">${!live ? 'Coming soon'
+        : mine.length ? `${done} / ${mine.length} done${late ? ` · <b>${late} late</b>` : ''}` : 'Nothing scheduled today'}</span>
+      ${live && mine.length ? `<span class="rbar"><i style="width:${Math.round(done / mine.length * 100)}%"></i></span>` : ''}
+    </button>`;
+  };
+  cols.innerHTML = `<div class="picker">
+      <p class="pickq">Who's using the iPad?</p>
+      <div class="rtiles">${sts.map(tile).join('')}</div>
+      <button class="rtile lead soon" disabled>
+        <span class="rname">🔒 Team Lead</span>
+        <span class="rplace">Oversee every role</span>
+        <span class="rstat">Coming soon</span>
+      </button>
+    </div>`;
+  cols.querySelectorAll('[data-role]').forEach(b => b.onclick = () => setRole(b.dataset.role));
+}
+
 function renderSolo(now, worstId, lateAgo) {
   const cols = $('cols');
   const st = STATE.stations[0];
@@ -1872,7 +1918,7 @@ function toast(t) {
 }
 
 const swb = $('switchbtn');
-if (swb) swb.onclick = switchFloor;
+if (swb) swb.onclick = () => setRole(null);
 
 sheet().onclick = e => { if (e.target.id === 'sheet') closeSheet(); };
 
