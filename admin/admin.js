@@ -828,7 +828,7 @@ async function viewPeopleOld() {
   }
   // works_stations (file 59) — falls back if that column is not there yet
   let { data: staff, error } = await db.from('staff')
-    .select('id,name,job_title,email,role,position,pin_hash,pin_set_at,active,left_on,home_station,works_stations')
+    .select('id,name,job_title,email,role,position,team_lead,pin_hash,pin_set_at,active,left_on,home_station,works_stations')
     .order('active', { ascending: false }).order('name');
   if (error) ({ data: staff, error } = await db.from('staff')
     .select('id,name,job_title,email,role,pin_hash,pin_set_at,active,left_on,home_station')
@@ -919,6 +919,14 @@ function personPanel(p0) {
           </div>
           <p class="dmeta" style="margin-top:6px">A lead guide can approve binning food when a
             temperature fails. Managers and founders always can.</p></div>
+        <div class="ask" id="tlwrap" style="${P.role === 'staff' ? '' : 'display:none'}">
+          <span class="asklab">Team Lead access</span>
+          <div class="opts">
+            <button class="opt ${P.team_lead ? 'on' : ''}" data-tl="1">Yes</button>
+            <button class="opt ${P.team_lead ? '' : 'on'}" data-tl="0">No</button>
+          </div>
+          <p class="dmeta" style="margin-top:6px">Opens the Team Lead section on the iPad with their PIN —
+            every role's progress, what's late, and every task's detail. Managers and founders always can.</p></div>
         <div class="ask" id="emailwrap" style="${P.role === 'staff' ? 'display:none' : ''}">
           <span class="asklab">Email — needed to sign in to this back end</span>
           <input class="finp" id="pemail" value="${esc(P.email || '')}" placeholder="name@zaha.global">
@@ -943,7 +951,10 @@ function personPanel(p0) {
     });
     $('prole').onchange = e => { P.role = e.target.value;
       $('emailwrap').style.display = P.role === 'staff' ? 'none' : '';
-      $('leadwrap').style.display = P.role === 'staff' ? '' : 'none'; };
+      $('leadwrap').style.display = P.role === 'staff' ? '' : 'none';
+      $('tlwrap').style.display = P.role === 'staff' ? '' : 'none'; };
+    p.querySelectorAll('[data-tl]').forEach(b => b.onclick = () => {
+      P.team_lead = b.dataset.tl === '1'; draw(pin); });
     p.querySelectorAll('[data-lead]').forEach(b => b.onclick = () => {
       P.position = b.dataset.lead === '1' ? 'lead_guide' : null; draw(pin); });
     if ($('pemail')) $('pemail').oninput = e => P.email = e.target.value;
@@ -972,6 +983,7 @@ async function save(P, isNew, draw) {
     const row = { site_id: site.id, name: P.name.trim(), job_title: P.job_title || null,
                   home_station: P.works_stations[0] || null, works_stations: P.works_stations, role: P.role,
                   position: P.role === 'staff' ? (P.position || null) : null,
+                  team_lead: P.role === 'staff' ? !!P.team_lead : false,
                   email: P.role === 'staff' ? null : (P.email || '').trim().toLowerCase() || null };
     if (isNew) {
       const { data, error } = await db.from('staff').insert(row).select('id').single();
@@ -1231,6 +1243,7 @@ const VERBS = {
   recheck_failed:       ['Re-check: still out', 'bad'],
   corrective_closed:    ['Closed by a manager', ''],
   keypad_unlocked:      ['Unlocked the iPad keypad', 'note'],
+  lead_signed_in:       ['Opened Team Lead on the iPad', ''],
   pin_issued:           ['PIN issued',          'note'],
   pin_revoked:          ['Marked as left',      'note'],
   staff_rejoined:       ['Rejoined',            'note'],

@@ -70,6 +70,7 @@ const ROLE_KEY = 'missions_role';
 let ROLE = (() => { try { return localStorage.getItem(ROLE_KEY) || null; } catch { return null; } })();
 function setRole(id) {
   if (document.querySelector('.ov')) return;          // never mid-PIN or mid-pop-up
+  if (ROLE === LEAD_ROLE) LEAD = null;            // leaving Team Lead locks it
   ROLE = id || null;
   try { ROLE ? localStorage.setItem(ROLE_KEY, ROLE) : localStorage.removeItem(ROLE_KEY); } catch {}
   if (JOB && JOB.inline) JOB = null;
@@ -77,6 +78,32 @@ function setRole(id) {
   load();
 }
 window.setRole = setRole;
+
+/* TEAM LEAD — opened with the PIN of someone with Team Lead access (or a
+   manager/founder). Never remembered: it locks after 5 minutes untouched
+   and goes back to the picker. The PIN is kept in memory only, and sent
+   with every Team Lead request so the server checks it each time. */
+const LEAD_ROLE = '__lead', LEAD_IDLE_MS = 5 * 60000;
+let LEAD = null;                                     // { pin, name, at }
+function openLead() {
+  askPin(async pin => {
+    const { data, error } = await db.rpc('lead_login', { p_pin: pin });
+    if (error) return { error: error.message };
+    if (!data || !data.ok) return { error: (data && data.error) || 'Could not sign in' };
+    LEAD = { pin, name: data.name, at: Date.now() };
+    ROLE = LEAD_ROLE;                                // in memory only
+    if (INLINE_EL) INLINE_EL.dataset.occ = '';
+    JOB = null;
+    load();
+    return {};
+  }, 'Team Lead');
+}
+function exitLead() {
+  LEAD = null;
+  if (ROLE === LEAD_ROLE) { ROLE = null; if (sheet().classList.contains('open')) closeSheet(); load(); }
+}
+document.addEventListener('pointerdown', () => { if (LEAD) LEAD.at = Date.now(); }, true);
+setInterval(() => { if (LEAD && Date.now() - LEAD.at > LEAD_IDLE_MS && !document.querySelector('.ov')) exitLead(); }, 15000);
 const ROLE_ORDER = ['Guide', 'Maker – Grill', 'Maker – Prep', 'Grill Maker', 'Prep Maker'];
 
 function pairScreen(err) {
@@ -181,8 +208,9 @@ async function load() {
   // every side on every floor, for the role picker
   STATE.allStations = areas.flatMap(a => (a.stations || []).map(st => ({ ...st, areaName: a.name, areaSort: a.sort })))
     .sort((x, y) => x.areaSort - y.areaSort || x.sort - y.sort);
+  if (ROLE === LEAD_ROLE && !LEAD) ROLE = null;
   const roleSt = STATE.allStations.find(x => x.id === ROLE && x.live !== false);
-  if (ROLE && !roleSt) { ROLE = null; try { localStorage.removeItem(ROLE_KEY); } catch {} }
+  if (ROLE && ROLE !== LEAD_ROLE && !roleSt) { ROLE = null; try { localStorage.removeItem(ROLE_KEY); } catch {} }
   const area = roleSt ? areas.find(a => a.id === roleSt.area_id || (a.stations || []).some(x => x.id === roleSt.id))
                       : areas.find(a => a.id === homeArea()) || areas[0];
   STATE.area = area;
@@ -245,6 +273,14 @@ async function load() {
   catch { STATE.rechecks = []; }
   STATE.done = {};
   (dn || []).forEach(d => STATE.done[d.occurrence_id] = d);
+  // Team Lead: today's temperature fails and problem reports
+  STATE.lead = null;
+  if (ROLE === LEAD_ROLE && LEAD) {
+    try {
+      const { data: lo } = await db.rpc('lead_overview', { p_pin: LEAD.pin });
+      if (lo && lo.ok) STATE.lead = lo; else if (lo && !lo.ok) { exitLead(); return; }
+    } catch {}
+  }
   IDB.put('board', { k: 'last', stations: STATE.stations, allStations: STATE.allStations, allOcc: STATE.allOcc, role: ROLE, shifts: STATE.shifts,
     opensAt: STATE.opensAt, done: STATE.done, solo: STATE.solo, estByVer: STATE.estByVer,
                      reminders: STATE.reminders, occ: STATE.occ,
@@ -324,11 +360,12 @@ function render() {
   $('shiftname').textContent = '';
 
   const roleSt = STATE.solo ? (STATE.allStations || []).find(x => x.id === STATE.solo) : null;
-  $('areaname').textContent = roleSt ? (roleSt.label || roleSt.name) : 'Missions';
+  const isLead = ROLE === LEAD_ROLE && LEAD;
+  $('areaname').textContent = isLead ? 'Team Lead' : roleSt ? (roleSt.label || roleSt.name) : 'Missions';
   $('areaname').className = 'areaname';
   $('viewbar').hidden = true;
   const swb2 = $('switchbtn');
-  if (swb2) swb2.hidden = !roleSt;          // "Roles" only shows on a role's board
+  if (swb2) swb2.hidden = !roleSt && !isLead;     // "Roles" only on a board or Team Lead
 
   const rbar = $('rembar');
   if (rbar) {
@@ -345,7 +382,8 @@ function render() {
   if (tb) tb.style.display = STATE.testing ? '' : 'none';
 
   const cols = $('cols');
-  if (!STATE.solo) { cols.classList.remove('issolo'); const pb0 = $('probbtn'); if (pb0) pb0.hidden = true; return renderPicker(now); }
+  if (!STATE.solo) { cols.classList.remove('issolo'); const pb0 = $('probbtn'); if (pb0) pb0.hidden = true;
+    return isLead ? renderLead(now) : renderPicker(now); }
 
   // Worked out before the columns are drawn: a row has to be able to say
   // how late it is, and only ONE row should pulse. Six pulsing rows is the
@@ -525,13 +563,120 @@ function renderPicker(now) {
   cols.innerHTML = `<div class="picker">
       <p class="pickq">Who's using the iPad?</p>
       <div class="rtiles">${sts.map(tile).join('')}</div>
-      <button class="rtile lead soon" disabled>
+      <button class="rtile lead" id="leadtile">
         <span class="rname">🔒 Team Lead</span>
         <span class="rplace">Oversee every role</span>
-        <span class="rstat">Coming soon</span>
       </button>
     </div>`;
   cols.querySelectorAll('[data-role]').forEach(b => b.onclick = () => setRole(b.dataset.role));
+  const lt = $('leadtile'); if (lt) lt.onclick = openLead;
+}
+
+/* ------------------------------------------------------------ team lead */
+
+/* One screen over every live role: what's late, what's on now, what's
+   next, what's done — and today's temperature fails, re-checks and
+   problem reports along the top. Any task opens to show exactly what was
+   done. */
+function renderLead(now) {
+  const cols = $('cols');
+  INLINE_EL = null;
+  const L = STATE.lead || { fails: [], problems: [] };
+  const live = (STATE.allStations || []).filter(st => st.live !== false);
+  const label = id => { const st = (STATE.allStations || []).find(x => x.id === id); return st ? (st.label || st.name) : ''; };
+  const by = o => STATE.done[o.id];
+  const row = (o, extra, cls = '') => `<button class="lrow ${cls}" data-lo="${o.id}">
+      <span class="lrn">${esc(o.checks.name)}</span><span class="lrx">${extra}</span></button>`;
+  const recheck = (STATE.rechecks || []);
+  const box = (title, n, body, warn) => `<div class="lbox ${n && warn ? 'warn' : ''}">
+      <div class="lbh"><span>${title}</span><b>${n}</b></div>${body || '<div class="lnone">None today</div>'}</div>`;
+  const strip = `<div class="lstrip">
+    ${box('Temperature fails', L.fails.length, L.fails.slice(0, 3).map(f => `<button class="lline" data-lo="${f.occurrence_id}">
+      <b>${esc(f.unit || f.task)} ${f.value != null ? f.value + '°C' : ''}</b>
+      <span>${esc(f.action || 'No action recorded')} · ${esc(f.who || '')} · ${hhmm(f.at)}${
+        f.back_in_range ? ' · back in range' : f.still_out ? ' · STILL OUT' : ''}</span></button>`).join(''), true)}
+    ${box('Re-checks open', recheck.length, recheck.slice(0, 3).map(r => `<div class="lline">
+      <b>${esc(r.unit)} ${r.first_value}°C</b><span>${r.escalated ? 'Still out — manager decides' : 'Re-check due ' + hhmm(r.due)}</span></div>`).join(''), true)}
+    ${box('Problems reported', L.problems.length, L.problems.slice(0, 3).map(pr => `<button class="lline" data-lo="${pr.occurrence_id}">
+      <b>${esc(pr.what.length > 60 ? pr.what.slice(0, 60) + '…' : pr.what)}</b>
+      <span>${esc(label(pr.station_id))} · ${esc(pr.who || '')} · ${hhmm(pr.at)}</span></button>`).join(''), true)}
+  </div>`;
+  const col = st => {
+    const mine = (STATE.allOcc || []).filter(o => o.station_id === st.id && o.checks.kind !== 'incident' && o.status !== 'expired');
+    const done = mine.filter(o => o.status === 'done').sort((a, b) => (by(b) ? by(b).signed_at : '') > (by(a) ? by(a).signed_at : '') ? 1 : -1);
+    const late = mine.filter(o => urgency(o, now) === 'late');
+    const onNow = mine.filter(o => urgency(o, now) === 'due');
+    const next = mine.filter(o => o.status === 'pending' && !['late', 'due'].includes(urgency(o, now)) && o.due_at)
+      .sort((a, b) => a.due_at < b.due_at ? -1 : 1).slice(0, 3);
+    const lateAge = o => { const m = Math.round((now - new Date(o.due_at)) / 60000); return m >= 60 ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm late' : m + ' min late'; };
+    const sec = (t, list, fn, cls) => list.length ? `<div class="lsec ${cls || ''}">${t}</div>${list.map(fn).join('')}` : '';
+    return `<div class="lcol">
+      <div class="lch"><span>${esc(st.label || st.name)}</span><b>${done.length} / ${mine.length}</b></div>
+      <div class="lbar"><i style="width:${mine.length ? Math.round(done.length / mine.length * 100) : 0}%"></i></div>
+      <div class="lscroll">
+      ${sec('Late', late, o => row(o, `<b>${lateAge(o)}</b>`, 'late'), 'late')}
+      ${sec('On now', onNow, o => row(o, 'Done by ' + hhmm(o.due_at)))}
+      ${sec('Coming up', next, o => row(o, 'Opens ' + hhmm(o.appears_at && new Date(o.appears_at) < new Date(o.due_at) ? o.appears_at : o.due_at), 'soon'))}
+      ${sec('Done', done, o => row(o, by(o) ? esc(by(o).signed_by) + ' · ' + hhmm(by(o).signed_at) : 'signed', 'done'))}
+      ${mine.length ? '' : '<div class="lnone">Nothing scheduled today</div>'}
+      </div></div>`;
+  };
+  cols.innerHTML = `<div class="lead">
+      <div class="lwho">Signed in as <b>${esc(LEAD.name)}</b> · locks after 5 minutes untouched
+        <button class="lockbtn" id="lockbtn">Lock now</button></div>
+      ${strip}
+      <div class="lcols">${live.map(col).join('')}</div>
+    </div>`;
+  $('lockbtn').onclick = exitLead;
+  cols.querySelectorAll('[data-lo]').forEach(b => b.onclick = () => {
+    const o = (STATE.allOcc || []).find(x => x.id === b.dataset.lo);
+    if (o) openLeadTask(o);
+  });
+}
+
+// a task, as the Team Lead sees it: what was done, by whom, when
+async function openLeadTask(o) {
+  JOB = null;
+  sheet().classList.add('open');
+  const P = $('panel');
+  P.innerHTML = `<div class="phead"><button class="pback">← Back</button><div class="ptitle">${esc(o.checks.name)}</div>
+    <p class="pmeta">Loading…</p></div>`;
+  P.querySelector('.pback').onclick = closeSheet;
+  if (o.status !== 'done') {
+    const due = o.due_at ? 'Due ' + hhmm(o.due_at) : 'Any time';
+    P.innerHTML = `<div class="phead"><button class="pback">← Back</button><div class="ptitle">${esc(o.checks.name)}</div>
+      <p class="pmeta">Not signed yet · ${due}</p></div>
+      <div class="pbody"><p class="lnone">Nothing to check until it has been signed.</p></div>`;
+    P.querySelector('.pback').onclick = closeSheet;
+    return;
+  }
+  let d = null, photos = [];
+  try { ({ data: d } = await db.rpc('record_detail', { p_occurrence: o.id })); } catch {}
+  try { const { data: ph } = await db.rpc('lead_photos', { p_pin: LEAD ? LEAD.pin : '', p_occurrence: o.id }); photos = Array.isArray(ph) ? ph : []; } catch {}
+  if (!d || !d.ok) {
+    P.querySelector('.pmeta').textContent = 'Could not load this task';
+    return;
+  }
+  const pic = sid => photos.filter(p => p.step_id === sid).map(p => `<a href="${esc(p.url)}" target="_blank"><img class="lpic" src="${esc(p.url)}" alt="Photo"></a>`).join('');
+  const step = x => `<div class="lstep ${x.done ? 'ok' : 'no'}">
+      <span class="lmark">${x.done ? '✓' : '✗'}</span>
+      <div class="ltx"><div>${esc(x.text)}</div>
+        <div class="lmeta">${x.done ? (x.done_by ? esc(x.done_by) + ' · ' : '') + (x.done_at ? hhmm(x.done_at) : '') + (x.reason ? ' · ' + esc(x.reason) : '')
+          : x.later_at ? 'Finished later · ' + hhmm(x.later_at) + (x.later_by ? ' by ' + esc(x.later_by) : '') : 'Not done'}</div>
+        ${pic(x.step_id) ? `<div class="lpics">${pic(x.step_id)}</div>` : ''}</div></div>`;
+  const reading = r => `<div class="lstep ${r.skipped ? '' : r.passed ? 'ok' : 'no'}"><span class="lmark">${r.skipped ? '–' : r.passed ? '✓' : '✗'}</span>
+      <div class="ltx"><div>${esc(r.name)}</div><div class="lmeta">${r.skipped ? esc(r.reason || 'Not taken') : r.value + '°C'}</div></div></div>`;
+  const count = c => `<div class="lstep"><span class="lmark"></span><div class="ltx"><div>${esc(c.name)}</div>
+      <div class="lmeta">${c.qty}${c.unit_label ? ' ' + esc(c.unit_label) : ''}</div></div></div>`;
+  P.innerHTML = `<div class="phead"><button class="pback">← Back</button><div class="ptitle">${esc(o.checks.name)}</div>
+      <p class="pmeta">Signed by ${esc(d.signed_by || '')} at ${hhmm(d.signed_at)}${d.was_late ? ' · ' + d.minutes_late + ' min late' : ''}</p></div>
+    <div class="pbody">
+      ${(d.steps || []).length ? `<div class="lsec">Lines</div>${d.steps.map(step).join('')}` : ''}
+      ${(d.readings || []).length ? `<div class="lsec">Temperatures</div>${d.readings.map(reading).join('')}` : ''}
+      ${(d.counts || []).length ? `<div class="lsec">Counts</div>${d.counts.map(count).join('')}` : ''}
+      ${pic('incident') ? `<div class="lsec">Photo</div><div class="lpics">${pic('incident')}</div>` : ''}
+    </div>`;
+  P.querySelector('.pback').onclick = closeSheet;
 }
 
 function renderSolo(now, worstId, lateAgo) {
@@ -1914,7 +2059,7 @@ function toast(t) {
 }
 
 const swb = $('switchbtn');
-if (swb) swb.onclick = () => setRole(null);
+if (swb) swb.onclick = () => { if (ROLE === LEAD_ROLE) exitLead(); else setRole(null); };
 
 sheet().onclick = e => { if (e.target.id === 'sheet') closeSheet(); };
 
