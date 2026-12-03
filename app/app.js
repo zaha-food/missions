@@ -330,7 +330,7 @@ function render() {
   if (tb) tb.style.display = STATE.testing ? '' : 'none';
 
   const cols = $('cols');
-  if (!STATE.solo) cols.innerHTML = '';
+  if (!STATE.solo) { cols.innerHTML = ''; cols.classList.remove('issolo'); }
 
   // Worked out before the columns are drawn: a row has to be able to say
   // how late it is, and only ONE row should pulse. Six pulsing rows is the
@@ -509,6 +509,7 @@ function renderSolo(now, worstId, lateAgo) {
   // before launch): shown greyed, can't be opened, not counted
   const all  = STATE.occ.filter(o => o.station_id === st.id && o.checks.kind !== 'incident');
   const mine = all.filter(o => o.status !== 'expired');
+  cols.classList.add('issolo');   // portrait: no outer scroll (styles)
   const open = mine.filter(o => o.status === 'pending');
   const part = mine.filter(o => partDone(o));
   const shut = mine.filter(o => o.status !== 'pending' && !partDone(o));
@@ -631,7 +632,9 @@ function renderSolo(now, worstId, lateAgo) {
     const row = document.createElement('div');
     row.className = 'tli' + (it.t < nowM ? ' past' : '');
     row.innerHTML = `<span class="tlt">${hhmm(startOf(it.o))}</span><span class="tldot${it.o.checks.done_by ? ' by-' + it.o.checks.done_by : ''}"></span>`;
-    row.appendChild(card(it.o));
+    const cd = card(it.o);
+    ['done', 'late', 'sel'].forEach(k => { if (cd.classList.contains(k)) row.classList.add('r-' + k); });
+    row.appendChild(cd);
     rail.appendChild(row);
   });
   dl.appendChild(rail);
@@ -781,7 +784,8 @@ function saveDraft() {
   const hasRead = Object.keys(JOB.values).length || Object.keys(JOB.skips).length;
   if (JOB.ticked.size || hasRead || (JOB.helpers || []).length) all[JOB.occ.id] = { at: JOB.tickAt, alts: JOB.alts, total: JOB.items.length,
     vals: JOB.values, skips: JOB.skips, readAt: JOB.readAt,
-    helpers: JOB.helpers, tickBy: JOB.tickBy, lineBy: JOB.lineBy };
+    helpers: JOB.helpers, tickBy: JOB.tickBy, lineBy: JOB.lineBy,
+    photos: Object.fromEntries(Object.entries(JOB.photos || {}).filter(([sid]) => (JOB.photoState || {})[sid] === 'ok')) };
   else delete all[JOB.occ.id];
   try { localStorage.setItem(DRAFT_KEY, JSON.stringify(all)); } catch {}
 }
@@ -837,9 +841,21 @@ async function openCheck(o, inline) {
 
   JOB.items = data || [];
   const d = drafts()[o.id];
+  // photos taken on this task come back with it: still in memory (maybe
+  // still uploading), or already uploaded (saved with the draft)
+  JOB.photoState = {}; JOB.pendingPhotos = []; JOB.tg = {};
+  for (const [sid, ph] of Object.entries(PHOTO_MEM[o.id] || {})) {
+    JOB.photos[sid] = ph.path; JOB.pendingPhotos.push(ph); JOB.tg[sid] = ph.tg;
+    JOB.photoState[sid] = ph.up ? 'ok' : (ph.failed ? 'wait' : 'up');
+  }
+  if (d && d.photos) for (const [sid, path] of Object.entries(d.photos))
+    if (!JOB.photos[sid]) { JOB.photos[sid] = path; JOB.photoState[sid] = 'ok'; }
   if (d && k === 'checklist') {
     const ids = new Set(JOB.items.map(x => x.id));
     for (const [id, at] of Object.entries(d.at || {})) if (ids.has(id)) {
+      // a photo line is only ticked if its photo is really here
+      const it = JOB.items.find(x => x.id === id);
+      if (it && it.photo_required && !JOB.photos[id]) continue;
       JOB.ticked.add(id); JOB.tickAt[id] = at;
       if (d.alts && d.alts[id]) JOB.alts[id] = d.alts[id];
     }
@@ -1167,7 +1183,9 @@ function drawStep(x, i) {
           : x.est_minutes ? `<span class="sest">${x.est_minutes} min</span>` : ''}</span>
       ${x.alt_label && !on ? `<button class="salt" data-alt="${x.id}">${esc(x.alt_label)}</button>` : ''}
       ${x.photo_required ? (shot
-        ? `<span class="shot">Photo ✓</span>`
+        ? ((JOB.photoState || {})[x.id] === 'up' ? `<span class="shot up">Uploading…</span>`
+          : (JOB.photoState || {})[x.id] === 'wait' ? `<span class="shot wait">Photo saved · sends with the task</span>`
+          : `<span class="shot">Photo ✓</span>`)
         : `<button class="scam" data-photo="${x.id}">Photo</button>`) : ''}
       ${has ? `<button class="pqs" data-guide="${x.id}">?</button>` : ''}
     </div>
@@ -1275,46 +1293,64 @@ function tickAlt(id) {
 
 /* -------------------------------------------------------------- photos */
 
+/* Photos stay with THEIR task (by its id) until it is signed — even if the
+   task panel is redrawn or another task is opened meanwhile. */
+const PHOTO_MEM = {};
+
 function takePhoto(stepId) {
+  const job = JOB;                       // the task this photo belongs to
+  const occId = job.occ.id;
   const inp = document.createElement('input');
   inp.type = 'file'; inp.accept = 'image/*'; inp.capture = 'environment';
   inp.onchange = async () => {
     const f = inp.files[0]; if (!f) return;
     toast('Saving photo…');
-    try {
-      const blob  = await shrink(f);
-      const thumb = await shrink(f, 400, 0.62);
-      const stamp = Date.now();
-      const path      = `${JOB.occ.id}/${stepId}-${stamp}.jpg`;
-      const thumbPath = `${JOB.occ.id}/${stepId}-${stamp}-t.jpg`;
-      JOB.pendingPhotos = JOB.pendingPhotos || [];
-
-      // the pair travels together, so the small one can never be missing
-      // for a record that has a full photo
-      const hold = () => JOB.pendingPhotos.push({ stepId, path, blob, thumbPath, thumbBlob: thumb });
-      if (navigator.onLine) {
-        const up = await db.storage.from('evidence').upload(path, blob,
-          { contentType: 'image/jpeg' });
-        const upT = await db.storage.from('evidence').upload(thumbPath, thumb,
-          { contentType: 'image/jpeg' });
-        // offline mid-shot: keep both and send them with the record later
-        if (up.error || upT.error) hold();
-      } else {
-        hold();
-      }
-      JOB.photos[stepId] = path;
-      // a copy for Telegram, under a long random name nobody can guess
-      JOB.tg = JOB.tg || {};
-      JOB.tg[stepId] = { stepId, path: crypto.randomUUID() + '.jpg', blob, up: false };
-      if (stepId !== 'incident') {
-        JOB.ticked.add(stepId); JOB.tickAt[stepId] = serverNow().toISOString(); saveDraft();
-        whoDid(by => { if (by) { JOB.tickBy[stepId] = by; saveDraft(); drawJob(); } });
-      }
-      toast('');
-      drawJob();
-    } catch (e) { toast(''); alert('Photo did not save: ' + e.message); }
+    let blob, thumb;
+    try { ({ blob, thumb } = await shrinkBoth(f)); }
+    catch (e) { toast(''); alert('That photo could not be read. Please take it again.'); return; }
+    const stamp = Date.now();
+    const ph = { stepId, path: `${occId}/${stepId}-${stamp}.jpg`, blob,
+                 thumbPath: `${occId}/${stepId}-${stamp}-t.jpg`, thumbBlob: thumb, up: false,
+                 tg: { stepId, path: crypto.randomUUID() + '.jpg', blob, up: false } };
+    (PHOTO_MEM[occId] = PHOTO_MEM[occId] || {})[stepId] = ph;    // a retake replaces the old one
+    // put it on the task now — whichever task object is showing it
+    const put = J => {
+      if (!J || J.occ.id !== occId) return;
+      J.photos[stepId] = ph.path;
+      J.pendingPhotos = (J.pendingPhotos || []).filter(p => p.stepId !== stepId).concat(ph);
+      (J.tg = J.tg || {})[stepId] = ph.tg;
+      (J.photoState = J.photoState || {})[stepId] = 'up';
+      if (stepId !== 'incident') { J.ticked.add(stepId); J.tickAt[stepId] = serverNow().toISOString(); }
+    };
+    put(job); if (JOB !== job) put(JOB);
+    toast('');
+    if (JOB && JOB.occ.id === occId) {
+      saveDraft(); drawJob();
+      if (stepId !== 'incident') whoDid(by => { if (by && JOB && JOB.occ.id === occId) { JOB.tickBy[stepId] = by; saveDraft(); drawJob(); } });
+    }
+    uploadPhoto(occId, ph);              // in the background — the tick doesn't wait
   };
   inp.click();
+}
+
+// upload one photo (full + small), retrying; never throws
+async function uploadPhoto(occId, ph, tries = 3) {
+  for (let i = 0; i < tries && !ph.up; i++) {
+    if (!navigator.onLine) break;
+    try {
+      const a = await db.storage.from('evidence').upload(ph.path, ph.blob, { contentType: 'image/jpeg' });
+      if (a.error && !/exist|duplicate/i.test(a.error.message)) throw a.error;
+      const b = await db.storage.from('evidence').upload(ph.thumbPath, ph.thumbBlob, { contentType: 'image/jpeg' });
+      if (b.error && !/exist|duplicate/i.test(b.error.message)) throw b.error;
+      ph.up = true;
+    } catch (e) { await new Promise(r => setTimeout(r, 1200 * (i + 1))); }
+  }
+  ph.failed = !ph.up;
+  if (JOB && JOB.occ.id === occId) {
+    (JOB.photoState = JOB.photoState || {})[ph.stepId] = ph.up ? 'ok' : 'wait';
+    saveDraft(); drawJob();
+  }
+  return ph.up;
 }
 
 /* Two sizes of every evidence photo.
@@ -1323,6 +1359,29 @@ function takePhoto(stepId) {
    step never decays into a tick with nothing behind it. 400 rather than
    the 200 originally planned: at 200 you can see THAT there is a tray,
    not WHETHER it is clean, which is the only question worth asking. */
+async function shrinkBoth(file) {
+  const img = await new Promise((res, rej) => {
+    const im = new Image(), url = URL.createObjectURL(file);
+    im.onload = () => { URL.revokeObjectURL(url); res(im); };
+    im.onerror = () => { URL.revokeObjectURL(url); rej(new Error('could not read the image')); };
+    im.src = url;
+  });
+  const draw = (src, w0, h0, max) => {
+    const sc = Math.min(1, max / Math.max(w0, h0));
+    const c = document.createElement('canvas');
+    c.width = Math.round(w0 * sc); c.height = Math.round(h0 * sc);
+    c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+    return c;
+  };
+  const toBlob = (c, q) => new Promise((res, rej) =>
+    c.toBlob(b => b ? res(b) : rej(new Error('could not compress')), 'image/jpeg', q));
+  const big = draw(img, img.naturalWidth || img.width, img.naturalHeight || img.height, 1200);
+  const blob = await toBlob(big, 0.7);
+  const thumb = await toBlob(draw(big, big.width, big.height, 400), 0.62);
+  big.width = big.height = 0;            // free the memory straight away
+  return { blob, thumb };
+}
+
 function shrink(file, max = 1200, q = 0.7) {
   return new Promise((res, rej) => {
     const img = new Image();
@@ -1529,8 +1588,17 @@ async function submit(pin) {
   // both this and its own arrival time.
   args.p_recorded_at = serverNow().toISOString();
 
-  if (!navigator.onLine) {
-    await queueSubmission(args, JOB.pendingPhotos || [], null, Object.values(JOB.tg || {}));
+  // every photo must be uploaded before the record is signed — a record
+  // must never point at a photo that isn't there
+  const notUp = (JOB.pendingPhotos || []).filter(p => !p.up);
+  if (notUp.length && navigator.onLine) {
+    toast('Sending photos…');
+    for (const p of notUp) await uploadPhoto(JOB.occ.id, p, 2);
+    toast('');
+  }
+  if (!navigator.onLine || (JOB.pendingPhotos || []).some(p => !p.up)) {
+    await queueSubmission(args, (JOB.pendingPhotos || []).filter(p => !p.up), null, Object.values(JOB.tg || {}));
+    delete PHOTO_MEM[JOB.occ.id];
     markDoneLocally();
     closeSheet();
     celebrate({ signed_by: 'Saved on this iPad', was_late: false }, false, true);
@@ -1544,7 +1612,8 @@ async function submit(pin) {
 
   // a network failure is not a refusal — hold it rather than lose it
   if (error && (!navigator.onLine || /fetch|network|failed/i.test(error.message || ''))) {
-    await queueSubmission(args, JOB.pendingPhotos || [], null, Object.values(JOB.tg || {}));
+    await queueSubmission(args, (JOB.pendingPhotos || []).filter(p => !p.up), null, Object.values(JOB.tg || {}));
+    delete PHOTO_MEM[JOB.occ.id];
     markDoneLocally();
     closeSheet();
     celebrate({ signed_by: 'Saved on this iPad', was_late: false }, false, true);
@@ -1567,6 +1636,7 @@ async function submit(pin) {
   dropDraft(JOB.occ.id);
   if (!JOB.inline) render();
 
+  delete PHOTO_MEM[JOB.occ.id];
   postTg(JOB.occ.id, Object.values(JOB.tg || {}));     // photos to Telegram, in the background
   if (data.failures && data.failures.length) { JOB.hold = true; corrective(data.failures, 0, data); return; }
   closeSheet(); celebrate(data);
