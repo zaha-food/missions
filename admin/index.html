@@ -181,6 +181,39 @@ input[type=date]{border:1px solid var(--mist);background:#fff;padding:10px 12px;
 .wkey i{display:inline-block;width:14px;height:10px;background:var(--clay)}
 .wkey b{display:inline-block;width:14px;height:4px;background:var(--stone);margin-left:10px}
 .wtablewrap{overflow-x:auto}
+/* team scores */
+.scsub{font-size:12px;color:#7a7771;margin-top:6px}
+.scd{font-size:12px;margin-top:4px;min-height:15px}
+.scup{color:var(--pass);font-weight:600} .scdown{color:var(--fail);font-weight:600} .scsame{color:#8a8681}
+.scfacts{font-size:13px;color:#6d6a65;margin:0 0 16px}
+.sccols{display:grid;grid-template-columns:1fr 1fr;gap:22px;margin-bottom:8px}
+.sccard{display:block;width:100%;text-align:left;background:#fff;border:1px solid var(--mist);border-left:4px solid var(--stone);
+  padding:12px 14px;margin-bottom:8px;font-family:inherit;cursor:pointer;color:var(--charcoal)}
+.sccard b{font-size:16px} .sccard span:last-child{display:block;font-size:13px;color:#5c5955;margin-top:4px}
+.sccard.well{border-left-color:var(--pass)} .sccard.support{border-left-color:var(--warn)}
+.scnone{font-size:13px;color:#8a8681;padding:6px 0 16px}
+.sctable td small{color:#8a8681}
+.sctable tr.scsel td{background:#FBEEEB}
+.sclink{background:none;border:none;padding:0;font:inherit;font-weight:600;color:var(--charcoal);cursor:pointer;text-decoration:underline;text-decoration-color:var(--stone)}
+.scbar{display:inline-block;width:60px;height:6px;background:var(--mist);vertical-align:middle;margin-right:6px}
+.scbar i{display:block;height:100%;background:var(--stone)}
+.scbar i.pass{background:var(--pass)} .scbar i.warn{background:var(--warn)} .scbar i.fail{background:var(--fail)}
+.sctrend{background:#fff;border:1px solid var(--mist);padding:10px 16px;margin-bottom:26px;min-width:max-content}
+.sctr{display:grid;grid-template-columns:110px repeat(var(--w),64px);align-items:center;gap:6px;padding:5px 0;font-size:14px}
+.sctr.head{font-size:11px;color:#8a8681;letter-spacing:.04em}
+.scwh{text-align:center}
+.scwk{display:block;height:30px;line-height:30px;text-align:center;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;color:#fff}
+.scwk.pass{background:var(--pass)} .scwk.warn{background:var(--warn)} .scwk.fail{background:var(--fail)}
+.scwk.none{background:var(--sand,#F4F2EE)}
+.sckeys{background:#fff;border:1px solid var(--mist);margin-bottom:26px}
+.sckey{display:grid;grid-template-columns:150px 1fr 140px 110px;gap:12px;align-items:center;padding:11px 16px;border-bottom:1px solid var(--mist);font-size:14px}
+.sckey:last-child{border-bottom:none} .sckey.miss{background:#FBF1EF} .sckey.short .sckl{color:var(--warn)}
+.sckd b{display:block} .sckd span{font-size:12px;color:#7a7771}
+.sckp small{color:#8a8681}
+.scknd{grid-column:1/-1;font-size:13px;color:var(--warn);margin-top:-4px}
+.schow{background:#fff;border:1px solid var(--mist);padding:12px 16px;font-size:14px;line-height:1.5}
+.schow summary{cursor:pointer;font-weight:600}
+@media (max-width:760px){ .sccols{grid-template-columns:1fr} .sckey{grid-template-columns:1fr 1fr} }
 .wtable{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
 .wtable th{text-align:left;font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:#8a8681;font-weight:600;padding:0 12px 8px 0;border-bottom:1px solid var(--charcoal)}
 .wtable td{padding:9px 12px 9px 0;border-bottom:1px solid var(--mist)}
@@ -359,6 +392,7 @@ input[type=date]{border:1px solid var(--mist);background:#fff;padding:10px 12px;
     <button class="nav on" data-view="today">Today</button>
     <button class="nav" data-view="records">Records</button>
     <button class="nav" data-view="wastage">Wastage</button>
+    <button class="nav" data-view="scores">Team scores</button>
     <div class="navg">Set up</div>
     <button class="nav" data-view="checks">Tasks</button>
     <button class="nav" data-view="people">People</button>
@@ -374,8 +408,9 @@ input[type=date]{border:1px solid var(--mist);background:#fff;padding:10px 12px;
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="../config.js"></script>
-<script src="admin.js?v=9"></script>
+<script src="admin.js?v=10"></script>
 <script src="tasks.js?v=6"></script>
 <script src="office.js?v=8"></script>
+<script src="scores.js?v=1"></script>
 </body>
 </html>

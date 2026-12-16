@@ -62,6 +62,7 @@ function route() {
   if (VIEW === 'devices') return viewDevices();
   if (VIEW === 'activity') return viewActivity();
   if (VIEW === 'wastage') return viewWastage();
+  if (VIEW === 'scores') return viewScores();
 }
 
 /* ---------------------------------------------------------------- today */
