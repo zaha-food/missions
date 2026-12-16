@@ -186,7 +186,7 @@ async function load() {
   if (!getTok()) return pairScreen();
 
   const { data: areas, error: e1 } = await db.from('areas')
-    .select('id,name,sort,stations(id,name,sort,label,place,live),shifts(id,name,starts,ends,sort)')
+    .select('id,name,sort,stations(id,name,sort,label,place,live,preview),shifts(id,name,starts,ends,sort)')
     .order('sort');
   if (e1) {
     if (await loadCached()) { refreshQueueBadge(); return; }
@@ -255,6 +255,15 @@ async function load() {
   }
 
   STATE.allOcc = occ || [];                     // every role's — for the picker tiles
+  // PREVIEW roles: their tasks are switched off, so nothing is on the
+  // board for them — draw the day from each task's timings instead.
+  // Read only: nothing on them can be ticked, signed or sent.
+  const pvSt = STATE.allStations.filter(s => s.preview && s.live !== false);
+  if (pvSt.length) {
+    const pvIds = new Set(pvSt.map(s => s.id));
+    STATE.allOcc = STATE.allOcc.filter(o => !pvIds.has(o.station_id));
+    try { STATE.allOcc = STATE.allOcc.concat(await previewOcc(pvSt)); } catch {}
+  }
   const mineIds = new Set(STATE.stations.map(s => s.id));
   STATE.occ = STATE.allOcc.filter(o => mineIds.has(o.station_id));
   pruneDrafts();
@@ -326,6 +335,11 @@ function currentShift() {
 function urgency(o, now) {
   if (o.status !== 'pending' || !o.due_at) return 'later';
   const mins = (new Date(o.due_at) - now) / 60000;
+  if (o.preview) {                   // a preview is never late — nobody is doing it yet
+    if (mins <= 0) return 'later';
+    if (o.appears_at && new Date(o.appears_at) <= now) return 'due';
+    return mins <= 120 ? 'next' : 'later';
+  }
   if (mins <= 0)   return 'late';    // red the moment "done by" passes
   // inside its window ("any time between 10:00 and 11:20") it is a job
   // for now, not for later — the opening must read as Start at 10:00
@@ -336,7 +350,7 @@ function urgency(o, now) {
 
 // its window has not opened — it can be looked at, not signed
 function notYet(o) {
-  return !!o && o.status === 'pending' && !!o.appears_at && new Date(o.appears_at) > serverNow();
+  return !!o && !o.preview && o.status === 'pending' && !!o.appears_at && new Date(o.appears_at) > serverNow();
 }
 // …and actually locked: never while testing (no go-live date), so a 20:00
 // task can be tried at 15:00. Setting go-live brings the lock back.
@@ -557,7 +571,7 @@ function renderPicker(now) {
     const live = st.live !== false;
     return `<button class="rtile ${live ? '' : 'soon'}" ${live ? `data-role="${st.id}"` : 'disabled'}>
       <span class="rname">${esc(st.label || st.name)}</span>
-      ${live ? '' : '<span class="rstat">Coming soon</span>'}
+      ${!live ? '<span class="rstat">Coming soon</span>' : st.preview ? '<span class="rstat pv">Preview</span>' : ''}
     </button>`;
   };
   cols.innerHTML = `<div class="picker">
@@ -582,7 +596,7 @@ function renderLead(now) {
   const cols = $('cols');
   INLINE_EL = null;
   const L = STATE.lead || { fails: [], problems: [] };
-  const live = (STATE.allStations || []).filter(st => st.live !== false);
+  const live = (STATE.allStations || []).filter(st => st.live !== false && !st.preview);
   const label = id => { const st = (STATE.allStations || []).find(x => x.id === id); return st ? (st.label || st.name) : ''; };
   const by = o => STATE.done[o.id];
   const row = (o, extra, cls = '') => `<button class="lrow ${cls}" data-lo="${o.id}">
@@ -704,7 +718,11 @@ function renderSolo(now, worstId, lateAgo) {
   const byTime = (a, b) => ((a.due_at || '9') < (b.due_at || '9') ? -1 : 1);
   const doneN = shut.filter(o => o.status === 'done').length;
 
-  $('shead').innerHTML = `<div class="ctop"><span class="cname2">${esc(st.name)}</span>
+  $('shead').innerHTML = st.preview
+    ? `<div class="ctop"><span class="cname2">${esc(st.label || st.name)}</span>
+        <span class="ccount">${mine.length} tasks</span></div>
+       <div class="pvbar"><b>Preview</b> — how this role's day will look. Read only: nothing can be signed yet.</div>`
+    : `<div class="ctop"><span class="cname2">${esc(st.name)}</span>
       <span class="ccount">${doneN} / ${mine.length}</span></div>
     <div class="ctrack"><i style="width:${mine.length ? Math.round(doneN / mine.length * 100) : 0}%"></i></div>
     ${recheckBar(st.id, now)}`;
@@ -1052,7 +1070,7 @@ async function openCheck(o, inline) {
     for (const [id, t] of Object.entries(d.readAt || {})) if (uids.has(id)) JOB.readAt[id] = t;
     JOB.helpers = d.helpers || []; JOB.tickBy = d.tickBy || {}; JOB.lineBy = d.lineBy || {};
   }
-  if (k === 'checklist') {
+  if (k === 'checklist' && !o.preview) {
     try {
       const { data: hp } = await db.rpc('task_helpers', { p_occurrence: o.id });
       if (JOB !== job) return;
@@ -1277,7 +1295,62 @@ function drawJob() {
   if (jb) jb.onclick = joinTask;
   const s = panel().querySelector('.signbtn:not(.off)');
   if (s) s.onclick = () => askPin();
+  if (o.preview) return previewJob();
   if (locked(o)) lockJob(o, drawJob);
+}
+
+/* PREVIEW: the whole task can be read — every line, every "?" how-to —
+   but nothing can be ticked, read, counted, photographed or signed. */
+function previewJob() {
+  panel().querySelectorAll('[data-tick],[data-alt],[data-unalt],[data-photo],[data-unit],[data-count],[data-join]').forEach(b => {
+    b.disabled = true; b.onclick = null; b.classList.add('locked');
+  });
+  const crew = panel().querySelector('.crew');
+  if (crew) crew.remove();
+  const foot = panel().querySelector('.pfoot');
+  if (foot) foot.innerHTML = `<button class="signbtn off" disabled>Preview — can't be signed yet</button>`;
+}
+
+/* A PREVIEW role's day, built from its tasks' timings exactly as the
+   server would build it (spawn_occurrences): set times, a "done by" with
+   its lead time, or "any time". Nothing is written anywhere. */
+function londonAt(day, t) {
+  const guess = new Date(day + 'T' + String(t).slice(0, 5) + ':00Z');
+  const lon = new Date(guess.toLocaleString('en-US', { timeZone: TZ }));
+  const utc = new Date(guess.toLocaleString('en-US', { timeZone: 'UTC' }));
+  return new Date(guess.getTime() - (lon - utc)).toISOString();
+}
+async function previewOcc(stations) {
+  const { data: cs, error } = await db.from('checks')
+    .select('id,name,kind,intro,est_minutes,done_by,station_id,schedules(pattern,window_start,window_end,times,interval_hours,lead_minutes),check_versions(id,status,version_no)')
+    .in('station_id', stations.map(s => s.id))
+    .is('archived_at', null);
+  if (error) throw error;
+  const day = todayLondon(), out = [];
+  const hm = t => String(t).slice(0, 5);
+  for (const c of cs || []) {
+    if (c.kind === 'reminder') continue;
+    const v = (c.check_versions || []).filter(x => x.status === 'live').sort((a, b) => b.version_no - a.version_no)[0];
+    const s = (c.schedules || [])[0];
+    if (!v || !s) continue;
+    const base = { status: 'pending', station_id: c.station_id, check_version_id: v.id, preview: true,
+      checks: { id: c.id, name: c.name, kind: c.kind, intro: c.intro, est_minutes: c.est_minutes, done_by: c.done_by } };
+    if (s.pattern === 'on_demand') { out.push({ ...base, id: 'pv-' + c.id, due_at: null, appears_at: londonAt(day, '00:00') }); continue; }
+    let times = [];
+    if (s.pattern === 'set_times') times = (s.times || []).map(hm);
+    else if (s.pattern === 'every_n_hours' && s.window_start && s.window_end && s.interval_hours > 0) {
+      const toM = t => { const [h, m] = hm(t).split(':').map(Number); return h * 60 + m; };
+      for (let m = toM(s.window_start); m <= toM(s.window_end); m += Math.round(s.interval_hours * 60))
+        times.push(String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'));
+    } else times = [hm(s.window_end || s.window_start || '09:00')];
+    const lead = s.lead_minutes == null ? 15 : s.lead_minutes;
+    times.forEach(t => {
+      const due = londonAt(day, t);
+      out.push({ ...base, id: 'pv-' + c.id + '-' + t.replace(':', ''), due_at: due,
+                 appears_at: new Date(new Date(due).getTime() - lead * 60000).toISOString() });
+    });
+  }
+  return out;
 }
 
 /* Not open yet: everything stays readable — the lines, the "?" how-to —
@@ -1831,7 +1904,7 @@ async function submit(pin) {
 
 // red strip across the top of an open task once its "done by" has passed
 function lateBar(o) {
-  if (!o || o.status !== 'pending' || !o.due_at) return '';
+  if (!o || o.preview || o.status !== 'pending' || !o.due_at) return '';
   const m = Math.floor((Date.now() - new Date(o.due_at)) / 60000);
   if (m < 0) return '';
   const age = m >= 60 ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm late' : m < 1 ? 'Late' : m + ' min late';
